@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { requireBranchUser } from '@/lib/dal/session'
 import { getAssignedBranch } from '@/lib/dal/users'
 import { getScreens } from '@/lib/dal/screens'
+import { getDeviceQuota } from '@/lib/dal/limits'
 import { getAvailableAdsForBranch, getScreenAdsMap } from '@/lib/dal/ads'
 import { ScreensManager } from '@/components/admin/ScreensManager'
 
@@ -12,16 +13,17 @@ export default async function BranchScreensPage() {
   const branch = await getAssignedBranch(profile)
   if (!branch) notFound()
 
-  const [screens, availableAds, screenAdsMap] = await Promise.all([
+  const [screens, availableAds, screenAdsMap, quota] = await Promise.all([
     getScreens(branch.id, profile.customerId),
     getAvailableAdsForBranch(profile.customerId, branch.id),
     getScreenAdsMap(branch.id),
+    getDeviceQuota(profile.customerId, branch.id, 'screen'),
   ])
 
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-semibold text-slate-800">Screens</h1>
-      <ScreensManager branchId={branch.id} initialScreens={screens} availableAds={availableAds} screenAdsMap={screenAdsMap} />
+      <ScreensManager branchId={branch.id} initialScreens={screens} availableAds={availableAds} screenAdsMap={screenAdsMap} limit={quota.limit} />
     </div>
   )
 }

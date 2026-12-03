@@ -5,6 +5,7 @@
 // already the single largest source of merge friction. Shared primitives are
 // re-exported from there, never redefined.
 
+import type { DisplayColumn } from '@/lib/displayColumns'
 import type { AnnouncementLang } from '@/lib/db/types'
 import type { Locale, LocaleMap } from '@/lib/region'
 
@@ -360,6 +361,9 @@ export interface SchoolBoardPacket {
     audio_enabled?: boolean
   }[]
   tickers?: { id: string; message: string }[]
+  /** Distributor-set column layout (lib/displayColumns.ts); added by the DAL,
+   *  not the RPC. Empty or absent = the standard TOKEN | COUNTER | STATUS. */
+  columns?: DisplayColumn[]
 }
 
 // ── Scoped devices (per-department / per-counter) ─────────────

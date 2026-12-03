@@ -1,7 +1,7 @@
 import Link from 'next/link'
-import { LayoutDashboard, MonitorCheck, Image, Tv, ScrollText, Settings } from 'lucide-react'
+import { LayoutDashboard, MonitorCheck, Image, Tv, ScrollText, Settings, CalendarDays } from 'lucide-react'
 
-type Tab = 'overview' | 'counters' | 'ads' | 'screens' | 'logs' | 'settings'
+type Tab = 'overview' | 'counters' | 'history' | 'ads' | 'screens' | 'logs' | 'settings'
 
 interface Props {
   branchId: string
@@ -11,6 +11,7 @@ interface Props {
 const tabs: { id: Tab; label: string; icon: React.ElementType; segment: string }[] = [
   { id: 'overview',  label: 'Overview',  icon: LayoutDashboard, segment: ''         },
   { id: 'counters',  label: 'Counters',  icon: MonitorCheck,    segment: '/counters' },
+  { id: 'history',   label: 'History',   icon: CalendarDays,    segment: '/history'  },
   { id: 'ads',       label: 'Ads',       icon: Image,           segment: '/ads'      },
   { id: 'screens',   label: 'Screens',   icon: Tv,              segment: '/screens'  },
   { id: 'logs',      label: 'Logs',      icon: ScrollText,      segment: '/logs'     },

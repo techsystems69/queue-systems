@@ -3,6 +3,7 @@ import { createSupabaseServiceClient } from '@/lib/db/server'
 import { getScreenByToken } from '@/lib/dal/screens'
 import { TVDisplay } from '@/components/display/TVDisplay'
 import { THEMES } from '@/components/display/displayThemes'
+import { fetchDisplayColumnsAction } from '@/lib/actions/display'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,6 +35,8 @@ export default async function DisplayPage({ params }: Props) {
 
   if (!packet || packet.status !== 'ok' || !packet.branchId) notFound()
 
+  const columns = (await fetchDisplayColumnsAction(token)) ?? []
+
   const theme = THEMES[packet.settings?.theme ?? 'standard'] ?? THEMES.standard
 
   return (
@@ -46,6 +49,8 @@ export default async function DisplayPage({ params }: Props) {
       announcementLang={packet.settings?.announcementLang ?? 'en'}
       ads={packet.ads}
       tickers={packet.tickers}
+      columns={columns}
+      screenToken={token}
     />
   )
 }

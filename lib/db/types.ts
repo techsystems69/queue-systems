@@ -1,3 +1,4 @@
+import { parseDisplayColumns, type DisplayColumn } from '@/lib/displayColumns'
 import type { Locale } from '@/lib/region'
 
 // ── Primitive types ───────────────────────────────────────────
@@ -24,6 +25,9 @@ export const DEFAULT_SCHOOL_DEPARTMENT_LIMIT = 1
 export const DEFAULT_SCHOOL_COUNTER_LIMIT = 1
 // Guard rail matching customers_max_school_*_check in the migration.
 export const MAX_SCHOOL_ENTITLEMENT = 200
+export const DEFAULT_SCHOOL_KIOSK_LIMIT = 0
+export const DEFAULT_BUSINESS_COUNTER_LIMIT = 1
+export const MAX_DEVICE_ENTITLEMENT = 200
 
 // Hospital capacity ceilings — same per-branch rule as school. A hospital
 // needs several departments (OPD specialities + lab/pharmacy/billing) to be
@@ -88,6 +92,13 @@ export interface DbCustomer {
   // together with school_settings.public_tracking_enabled, which the tenant
   // controls.
   school_public_tracking_enabled: boolean
+  // Distributor-set ceilings and TV board layout. See
+  // supabase/migrations/20261203_distributor_limits_display_columns.sql.
+  // max_screens NULL = follow the plan; display_columns NULL = standard board.
+  max_screens: number | null
+  max_business_counters: number
+  max_school_kiosks: number
+  display_columns: unknown
   // Hospital capacity + add-ons. See supabase/migrations/20260908_hospital_queue_system.sql.
   max_hospital_departments: number
   max_hospital_rooms: number
@@ -216,6 +227,10 @@ export interface DbQueueEntry {
   recall_count: number
   notes: string
   created_at: string
+  // Values staff typed for the TV board's custom columns, keyed by column id.
+  custom_fields?: Record<string, string> | null
+  // The counter that called or completed the order (counter-wise history).
+  serve_counter_id?: string | null
 }
 
 export interface DbActivityLog {
@@ -309,6 +324,10 @@ export interface CustomerDTO {
   maxSchoolDepartments: number
   maxSchoolCounters: number
   schoolPublicTrackingEnabled: boolean
+  maxScreens: number | null
+  maxBusinessCounters: number
+  maxSchoolKiosks: number
+  displayColumns: DisplayColumn[]
   maxHospitalDepartments: number
   maxHospitalRooms: number
   hospitalPublicTrackingEnabled: boolean
@@ -440,6 +459,8 @@ export interface QueueEntryDTO {
   recallCount: number
   notes: string
   createdAt: string
+  /** Values for the TV board's custom columns, keyed by column id. */
+  customFields?: Record<string, string>
 }
 
 export interface ActivityLogDTO {
@@ -589,6 +610,7 @@ export function toQueueEntryDTO(row: DbQueueEntry): QueueEntryDTO {
     callCount: row.call_count,
     recallCount: row.recall_count,
     notes: row.notes,
+    customFields: row.custom_fields ?? {},
     createdAt: row.created_at,
   }
 }
@@ -745,6 +767,10 @@ export function toCustomerDTO(row: DbCustomer): CustomerDTO {
     maxSchoolDepartments: row.max_school_departments ?? DEFAULT_SCHOOL_DEPARTMENT_LIMIT,
     maxSchoolCounters: row.max_school_counters ?? DEFAULT_SCHOOL_COUNTER_LIMIT,
     schoolPublicTrackingEnabled: row.school_public_tracking_enabled ?? false,
+    maxScreens: row.max_screens ?? null,
+    maxBusinessCounters: row.max_business_counters ?? DEFAULT_BUSINESS_COUNTER_LIMIT,
+    maxSchoolKiosks: row.max_school_kiosks ?? DEFAULT_SCHOOL_KIOSK_LIMIT,
+    displayColumns: parseDisplayColumns(row.display_columns, row.vertical ?? 'business'),
     maxHospitalDepartments: row.max_hospital_departments ?? DEFAULT_HOSPITAL_DEPARTMENT_LIMIT,
     maxHospitalRooms: row.max_hospital_rooms ?? DEFAULT_HOSPITAL_ROOM_LIMIT,
     hospitalPublicTrackingEnabled: row.hospital_public_tracking_enabled ?? true,

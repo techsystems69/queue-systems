@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { createSupabaseServiceClient } from '@/lib/db/server'
 import { requireAdmin, requireBranchManager } from '@/lib/dal/session'
 import { ACTIVE_BRANCH_COOKIE } from '@/lib/dal/branches'
+import { deviceQuotaError } from '@/lib/dal/limits'
 import { toBranchDTO, toScreenDTO, type BranchDTO, type ScreenDTO, type DbBranch, type DbScreen, type AnnouncementLang } from '@/lib/db/types'
 
 export interface BranchActionResult {
@@ -260,24 +261,8 @@ export async function createScreenAction(
 
   if (!branch) return { error: 'Branch not found' }
 
-  // Check max_screens_per_branch
-  const { count: screenCount } = await supabase
-    .from('screens')
-    .select('*', { count: 'exact', head: true })
-    .eq('branch_id', parsed.data.branchId)
-    .eq('is_active', true)
-
-  const { data: planData } = await supabase
-    .from('customers')
-    .select('plans(max_screens_per_branch)')
-    .eq('id', profile.customerId)
-    .single()
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const maxScreens = (planData as any)?.plans?.max_screens_per_branch ?? 2
-  if ((screenCount ?? 0) >= maxScreens) {
-    return { error: `You have reached the maximum number of screens (${maxScreens}) for this branch on your plan.` }
-  }
+  const quotaError = await deviceQuotaError(profile.customerId, parsed.data.branchId, 'screen')
+  if (quotaError) return { error: quotaError }
 
   const { data, error } = await supabase
     .from('screens')

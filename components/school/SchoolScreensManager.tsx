@@ -4,24 +4,24 @@ import { useState, useActionState, useTransition, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
-  Plus, Copy, ExternalLink, Tv, TabletSmartphone, Smartphone, SlidersHorizontal, Trash2, RefreshCw,
+  Plus, Tv, TabletSmartphone, SlidersHorizontal, Trash2, RefreshCw, KeyRound, Armchair,
 } from 'lucide-react'
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
-  createSchoolScreenAction, createSchoolKioskAction, createDevicePairingCodeAction,
+  createSchoolScreenAction, createSchoolKioskAction,
   setSchoolScreenScopeAction, updateSchoolKioskAction, deactivateSchoolKioskAction,
   deactivateSchoolScreenAction, regenerateSchoolKioskTokenAction,
   type SchoolKioskResult,
 } from '@/lib/actions/school-admin'
-import { formatRelativeTime } from '@/lib/queueUtils'
-import { ProvisioningQrDialog } from '@/components/devices/ProvisioningQrDialog'
-import { DevicePairingDialog } from '@/components/devices/DevicePairingDialog'
-import { ScopePicker, describeScope } from '@/components/school/ScopePicker'
+import { ScopePicker } from '@/components/school/ScopePicker'
+import { LimitNote } from '@/components/shared/LimitNote'
+import { DeviceRow, Chip, type MenuAction } from '@/components/school/DeviceRow'
+import { PairDeviceDialog, type PairTarget } from '@/components/school/PairDeviceDialog'
 import type {
   SchoolCounterDTO, SchoolDepartmentDTO, SchoolDeviceScope, SchoolKioskDTO, SchoolScreenDTO,
 } from '@/lib/db/school-types'
@@ -39,308 +39,341 @@ interface Props {
   kiosks: SchoolKioskDTO[]
   counters: SchoolCounterDTO[]
   departments: SchoolDepartmentDTO[]
+  /** Distributor-set ceilings for this branch. */
+  screenQuota: { limit: number; used: number }
+  kioskQuota: { limit: number; used: number }
 }
 
+// What the manager is currently editing or removing — one dialog each at the
+// root, driven from the row menus, instead of a dialog instance per row.
+type Editing =
+  | { type: 'screen'; screen: SchoolScreenDTO }
+  | { type: 'kiosk'; kiosk: SchoolKioskDTO }
+  | null
+type Removing =
+  | { type: 'screen'; id: string; name: string }
+  | { type: 'kiosk'; id: string; name: string }
+  | null
+
 export function SchoolScreensManager({
-  branchId, branchToken, screens, kiosks, counters, departments,
+  branchId, branchToken, screens, kiosks, counters, departments, screenQuota, kioskQuota,
 }: Props) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
+  const [pairing, setPairing] = useState<PairTarget | null>(null)
+  const [editing, setEditing] = useState<Editing>(null)
+  const [removing, setRemoving] = useState<Removing>(null)
 
-  function copy(url: string, what: string) {
-    navigator.clipboard.writeText(url).then(() => toast.success(`${what} link copied`))
+  function copy(text: string, what: string) {
+    navigator.clipboard.writeText(text).then(() => toast.success(`${what} copied`))
   }
+  const link = (path: string) => `${window.location.origin}${path}`
 
   // The lists are server-rendered, so a mutation re-fetches them rather than
   // half-syncing local state.
-  function run(fn: () => Promise<{ error?: string }>, success: string) {
+  function run(fn: () => Promise<{ error?: string }>, success: string, done?: () => void) {
     startTransition(async () => {
       const result = await fn()
       if (result.error) toast.error(result.error)
       else {
         toast.success(success)
+        done?.()
         router.refresh()
       }
     })
   }
 
-  const counterName = (id: string | null) => counters.find((c) => c.id === id)?.nameEn ?? 'a counter'
+  const deptChips = (ids: string[]) =>
+    ids.map((id) => departments.find((d) => d.id === id)).filter((d) => !!d)
+      .map((d) => <Chip key={d.id} color={d.color}>{d.nameEn}</Chip>)
+  const counterChips = (ids: string[]) =>
+    ids.map((id) => counters.find((c) => c.id === id)).filter((c) => !!c)
+      .map((c) => <Chip key={c.id}>{c.nameEn}</Chip>)
+
+  const kioskIcon = <TabletSmartphone className="size-5" />
+  const screenIcon = <Tv className="size-5" />
 
   return (
-    <div className="space-y-6">
-      <MainKiosk branchId={branchId} branchToken={branchToken} copy={copy} />
-
-      {/* ── Extra kiosks: per-department / per-desk ───────────── */}
+    <div className="space-y-8">
+      {/* ── Ticket kiosks ─────────────────────────────────────── */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <TabletSmartphone className="size-4 text-slate-500" />
-            <h2 className="text-sm font-semibold text-slate-800">Department &amp; desk kiosks</h2>
-          </div>
-          <AddKioskDialog
-            branchId={branchId}
-            departments={departments}
-            counters={counters}
-            onCreated={() => router.refresh()}
+        <SectionHeader
+          title="Ticket kiosks"
+          hint="Where visitors take a ticket. Give a department, or a single desk, its own."
+          note={<LimitNote used={kioskQuota.used} limit={kioskQuota.limit} noun="extra kiosks" />}
+          action={
+            <AddKioskDialog
+              full={kioskQuota.used >= kioskQuota.limit}
+              branchId={branchId}
+              departments={departments}
+              counters={counters}
+              onCreated={() => router.refresh()}
+            />
+          }
+        />
+        <ul className="space-y-2">
+          <DeviceRow
+            icon={kioskIcon}
+            name="Main kiosk"
+            badge="Main"
+            chips={<Chip>Every department</Chip>}
+            lastSeenAt={null}
+            openHref={`/school/kiosk/${branchToken}`}
+            onCopy={() => copy(link(`/school/kiosk/${branchToken}`), 'Kiosk link')}
+            onPair={() => setPairing({ name: 'Main kiosk', role: 'kiosk', token: branchToken })}
+            menu={[
+              {
+                label: 'Copy app token',
+                icon: <KeyRound className="size-4" />,
+                onSelect: () => copy(branchToken, 'App token'),
+              },
+            ]}
           />
-        </div>
-        <p className="text-sm text-muted-foreground">
-          A kiosk for one department, or one dedicated to a single desk — visitors who take a ticket
-          there are called by that desk only.
-        </p>
-
-        {kiosks.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
-            <p className="text-sm font-medium text-slate-700">No department kiosks yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              The main kiosk above offers every department.
-            </p>
-          </div>
-        ) : (
-          <ul className="space-y-2">
-            {kiosks.map((kiosk) => (
-              <li
+          {kiosks.map((kiosk) => {
+            const desk = kiosk.counterId ? counters.find((c) => c.id === kiosk.counterId) : null
+            const menu: MenuAction[] = [
+              ...(kiosk.counterId
+                ? []
+                : [{
+                    label: 'Choose departments',
+                    icon: <SlidersHorizontal className="size-4" />,
+                    onSelect: () => setEditing({ type: 'kiosk', kiosk }),
+                  }]),
+              {
+                label: 'Generate new link',
+                icon: <RefreshCw className="size-4" />,
+                disabled: pending,
+                onSelect: () => run(async () => {
+                  const r = await regenerateSchoolKioskTokenAction(kiosk.id, branchId)
+                  return { error: r.error }
+                }, 'New link generated — the old one no longer works'),
+              },
+              {
+                label: 'Remove kiosk',
+                icon: <Trash2 className="size-4" />,
+                destructive: true,
+                onSelect: () => setRemoving({ type: 'kiosk', id: kiosk.id, name: kiosk.name }),
+              },
+            ]
+            return (
+              <DeviceRow
                 key={kiosk.id}
-                className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-slate-800">{kiosk.name}</p>
-                    <p className="truncate text-[11px] text-muted-foreground">
-                      {kiosk.counterId
-                        ? `Desk kiosk · tickets go to ${counterName(kiosk.counterId)}`
-                        : `Offers: ${describeScope({ departmentIds: kiosk.departmentIds, counterIds: [] }, departments, counters).replace('Whole school', 'every department')}`}
-                      {' · '}
-                      {kiosk.lastSeenAt ? `Last seen ${formatRelativeTime(kiosk.lastSeenAt)}` : 'Never opened'}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="outline" size="sm"
-                    onClick={() => copy(`${window.location.origin}/school/kiosk/${kiosk.token}`, 'Kiosk')}>
-                    <Copy className="size-3.5" />
-                    Copy link
-                  </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <a href={`/school/kiosk/${kiosk.token}`} target="_blank" rel="noreferrer">
-                      <ExternalLink className="size-3.5" />
-                      Open
-                    </a>
-                  </Button>
-                  <DevicePairingDialog
-                    role="kiosk"
-                    branchId={branchId}
-                    kioskId={kiosk.id}
-                    label={`Pair "${kiosk.name}"`}
-                    createCode={createDevicePairingCodeAction}
-                  />
-                  <ProvisioningQrDialog
-                    role="kiosk"
-                    token={kiosk.token}
-                    label={`Pair "${kiosk.name}"`}
-                    vertical="school"
-                  />
-                  {!kiosk.counterId && (
-                    <EditKioskDepartments
-                      kiosk={kiosk}
-                      departments={departments}
-                      pending={pending}
-                      onSave={(ids) =>
-                        run(() => updateSchoolKioskAction(kiosk.id, branchId, { departmentIds: ids }),
-                          'Kiosk updated')}
-                    />
-                  )}
-                  <Button variant="outline" size="sm" disabled={pending}
-                    onClick={() => run(async () => {
-                      const r = await regenerateSchoolKioskTokenAction(kiosk.id, branchId)
-                      return { error: r.error }
-                    }, 'New link generated — the old one no longer works')}>
-                    <RefreshCw className="size-3.5" />
-                    New link
-                  </Button>
-                  <Button variant="outline" size="sm" disabled={pending}
-                    className="ms-auto text-red-600 hover:text-red-700"
-                    onClick={() => {
-                      if (!window.confirm(`Remove "${kiosk.name}"? Its link stops working immediately.`)) return
-                      run(() => deactivateSchoolKioskAction(kiosk.id, branchId), 'Kiosk removed')
-                    }}>
-                    <Trash2 className="size-3.5" />
-                    Remove
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+                icon={desk ? <Armchair className="size-5" /> : kioskIcon}
+                name={kiosk.name}
+                badge={desk ? 'Desk' : undefined}
+                chips={
+                  desk ? (
+                    <>
+                      <Chip>Tickets go to {desk.nameEn}</Chip>
+                      {deptChips(desk.departmentIds ?? [])}
+                    </>
+                  ) : kiosk.departmentIds.length > 0 ? (
+                    deptChips(kiosk.departmentIds)
+                  ) : (
+                    <Chip>Every department</Chip>
+                  )
+                }
+                lastSeenAt={kiosk.lastSeenAt}
+                openHref={`/school/kiosk/${kiosk.token}`}
+                onCopy={() => copy(link(`/school/kiosk/${kiosk.token}`), 'Kiosk link')}
+                onPair={() => setPairing({ name: kiosk.name, role: 'kiosk', token: kiosk.token, kioskId: kiosk.id })}
+                menu={menu}
+              />
+            )
+          })}
+        </ul>
       </section>
 
       {/* ── Calling displays ──────────────────────────────────── */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Tv className="size-4 text-slate-500" />
-            <h2 className="text-sm font-semibold text-slate-800">Calling displays</h2>
-          </div>
-          <AddScreenDialog
-            branchId={branchId}
-            departments={departments}
-            counters={counters}
-            onCreated={() => router.refresh()}
-          />
-        </div>
-        <p className="text-sm text-muted-foreground">
-          A display can show the whole school, or just the departments and counters you pick — it
-          then lists only those windows and announces only their calls.
-        </p>
-
+        <SectionHeader
+          title="Calling displays"
+          hint="TVs that show who is being called. Show the whole school, or only the departments and counters you pick."
+          note={<LimitNote used={screenQuota.used} limit={screenQuota.limit} noun="displays" />}
+          action={
+            <AddScreenDialog
+              full={screenQuota.used >= screenQuota.limit}
+              branchId={branchId}
+              departments={departments}
+              counters={counters}
+              onCreated={() => router.refresh()}
+            />
+          }
+        />
         {screens.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
-            <p className="text-sm font-medium text-slate-700">No displays yet</p>
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+            <Tv className="mx-auto size-6 text-slate-300" />
+            <p className="mt-2 text-sm font-medium text-slate-700">No displays yet</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Add one, then open its link on the TV browser.
+              Add one, then open its link on the TV&apos;s browser or connect the display app.
             </p>
           </div>
         ) : (
           <ul className="space-y-2">
-            {screens.map((screen) => (
-              <li
-                key={screen.id}
-                className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-slate-800">{screen.name}</p>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    Shows: {describeScope(screen.scope, departments, counters)}
-                    {' · '}
-                    {screen.lastSeenAt ? `Last seen ${formatRelativeTime(screen.lastSeenAt)}` : 'Never opened'}
-                  </p>
-                </div>
-                <Button variant="outline" size="sm"
-                  onClick={() => copy(`${window.location.origin}/school/display/${screen.token}`, 'Display')}>
-                  <Copy className="size-3.5" />
-                  Copy link
-                </Button>
-                <Button variant="outline" size="sm" asChild>
-                  <a href={`/school/display/${screen.token}`} target="_blank" rel="noreferrer">
-                    <ExternalLink className="size-3.5" />
-                    Open
-                  </a>
-                </Button>
-                <EditScreenScope
-                  screen={screen}
-                  departments={departments}
-                  counters={counters}
-                  pending={pending}
-                  onSave={(scope) =>
-                    run(() => setSchoolScreenScopeAction(screen.id, branchId, scope), 'Display updated')}
+            {screens.map((screen) => {
+              const whole = screen.scope.departmentIds.length + screen.scope.counterIds.length === 0
+              return (
+                <DeviceRow
+                  key={screen.id}
+                  icon={screenIcon}
+                  name={screen.name}
+                  chips={
+                    whole ? (
+                      <Chip>Whole school</Chip>
+                    ) : (
+                      <>
+                        {deptChips(screen.scope.departmentIds)}
+                        {counterChips(screen.scope.counterIds)}
+                      </>
+                    )
+                  }
+                  lastSeenAt={screen.lastSeenAt}
+                  openHref={`/school/display/${screen.token}`}
+                  onCopy={() => copy(link(`/school/display/${screen.token}`), 'Display link')}
+                  onPair={() => setPairing({ name: screen.name, role: 'display', token: screen.token, screenId: screen.id })}
+                  menu={[
+                    {
+                      label: 'Choose what it shows',
+                      icon: <SlidersHorizontal className="size-4" />,
+                      onSelect: () => setEditing({ type: 'screen', screen }),
+                    },
+                    {
+                      label: 'Remove display',
+                      icon: <Trash2 className="size-4" />,
+                      destructive: true,
+                      onSelect: () => setRemoving({ type: 'screen', id: screen.id, name: screen.name }),
+                    },
+                  ]}
                 />
-                <DevicePairingDialog
-                  role="display"
-                  branchId={branchId}
-                  screenId={screen.id}
-                  label={`Pair "${screen.name}"`}
-                  createCode={createDevicePairingCodeAction}
-                />
-                <ProvisioningQrDialog
-                  role="display"
-                  token={screen.token}
-                  label={`Pair "${screen.name}"`}
-                  vertical="school"
-                />
-                <Button variant="outline" size="sm" disabled={pending}
-                  className="text-red-600 hover:text-red-700"
-                  onClick={() => {
-                    if (!window.confirm(`Remove "${screen.name}"? Its link stops working immediately.`)) return
-                    run(() => deactivateSchoolScreenAction(screen.id, branchId), 'Display removed')
-                  }}>
-                  <Trash2 className="size-3.5" />
-                  Remove
-                </Button>
-              </li>
-            ))}
+              )
+            })}
           </ul>
         )}
       </section>
+
+      <PairDeviceDialog branchId={branchId} target={pairing} onClose={() => setPairing(null)} />
+
+      <ScopeDialog
+        key={editing ? (editing.type === 'screen' ? editing.screen.id : editing.kiosk.id) : 'none'}
+        open={!!editing}
+        title={
+          editing?.type === 'screen' ? `${editing.screen.name} — what it shows`
+          : editing?.type === 'kiosk' ? `${editing.kiosk.name} — departments` : ''
+        }
+        description={
+          editing?.type === 'screen'
+            ? 'Tick the departments and counters this display should list. Leave everything unticked to show the whole school.'
+            : 'Tick the departments this kiosk offers. Leave everything unticked to offer every department.'
+        }
+        departments={departments}
+        counters={editing?.type === 'screen' ? counters : undefined}
+        initial={
+          editing?.type === 'screen' ? editing.screen.scope
+          : editing?.type === 'kiosk' ? { departmentIds: editing.kiosk.departmentIds, counterIds: [] }
+          : NO_SCOPE
+        }
+        pending={pending}
+        onClose={() => setEditing(null)}
+        onSave={(scope) => {
+          if (!editing) return
+          const current = editing
+          run(
+            () => current.type === 'screen'
+              ? setSchoolScreenScopeAction(current.screen.id, branchId, scope)
+              : updateSchoolKioskAction(current.kiosk.id, branchId, { departmentIds: scope.departmentIds }),
+            'Saved',
+            () => setEditing(null)
+          )
+        }}
+      />
+
+      <Dialog open={!!removing} onOpenChange={(v) => !v && setRemoving(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Remove “{removing?.name}”?</DialogTitle>
+            <DialogDescription>
+              Its link stops working straight away, and the device showing it will go blank. This
+              can&apos;t be undone — you&apos;d need to add it again and reconnect the device.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex gap-2">
+            <Button variant="outline" className="flex-1" onClick={() => setRemoving(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              className="flex-1"
+              disabled={pending}
+              onClick={() => {
+                if (!removing) return
+                const target = removing
+                run(
+                  () => target.type === 'screen'
+                    ? deactivateSchoolScreenAction(target.id, branchId)
+                    : deactivateSchoolKioskAction(target.id, branchId),
+                  `${target.name} removed`,
+                  () => setRemoving(null)
+                )
+              }}
+            >
+              {pending ? 'Removing…' : 'Remove'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
 
-// The branch-token kiosk: one per branch, offers every department.
-function MainKiosk({ branchId, branchToken, copy }: {
-  branchId: string
-  branchToken: string
-  copy: (url: string, what: string) => void
+function SectionHeader({ title, hint, note, action }: {
+  title: string; hint: string; note: React.ReactNode; action: React.ReactNode
 }) {
-  const kioskUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/school/kiosk/${branchToken}`
-    : ''
-
   return (
-    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex items-center gap-2.5">
-        <TabletSmartphone className="size-4 text-slate-500" />
-        <h2 className="text-sm font-semibold text-slate-800">Main ticket kiosk</h2>
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h2 className="text-sm font-semibold text-slate-800">{title}</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">{hint}</p>
+        <p className="mt-1">{note}</p>
       </div>
-      <p className="text-sm text-muted-foreground">
-        Open this on the kiosk terminal in the lobby. It shows one button per department and
-        prints a ticket.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => copy(kioskUrl, 'Kiosk')}>
-          <Copy className="size-3.5" />
-          Copy link
-        </Button>
-        <Button variant="outline" size="sm" asChild>
-          <a href={`/school/kiosk/${branchToken}`} target="_blank" rel="noreferrer">
-            <ExternalLink className="size-3.5" />
-            Open
-          </a>
-        </Button>
-      </div>
-
-      {/* The native Android kiosk app is provisioned with the raw token, not
-          a URL — its setup screen asks for exactly this string. */}
-      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <div className="flex items-center gap-2">
-          <Smartphone className="size-3.5 text-slate-500" />
-          <p className="text-xs font-semibold text-slate-700">Kiosk app token</p>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Installing the VibeQueue Kiosk Android app on the tablet? Open its setup wizard and
-          type a pairing code — no need to enter this long token by hand.
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <DevicePairingDialog
-            role="kiosk"
-            branchId={branchId}
-            label="Pair the kiosk app"
-            createCode={createDevicePairingCodeAction}
-          />
-          <ProvisioningQrDialog
-            role="kiosk"
-            token={branchToken}
-            label="Pair the kiosk app"
-            vertical="school"
-          />
-        </div>
-        <details className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer select-none">Show the raw token</summary>
-          <div className="mt-2 flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800">
-              {branchToken}
-            </code>
-            <Button variant="outline" size="sm" onClick={() => copy(branchToken, 'Kiosk app token')}>
-              <Copy className="size-3.5" />
-              Copy
-            </Button>
-          </div>
-        </details>
-      </div>
-    </section>
+      <div className="shrink-0">{action}</div>
+    </div>
   )
 }
 
-function AddKioskDialog({ branchId, departments, counters, onCreated }: {
+// Shared by "what a display shows" and "which departments a kiosk offers".
+// Remounted per target (key) so its draft always starts from the saved scope.
+function ScopeDialog({ open, title, description, departments, counters, initial, pending, onClose, onSave }: {
+  open: boolean
+  title: string
+  description: string
+  departments: SchoolDepartmentDTO[]
+  counters?: SchoolCounterDTO[]
+  initial: SchoolDeviceScope
+  pending: boolean
+  onClose: () => void
+  onSave: (scope: SchoolDeviceScope) => void
+}) {
+  const [scope, setScope] = useState(initial)
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <ScopePicker departments={departments} counters={counters} value={scope} onChange={setScope} />
+        <Button disabled={pending} onClick={() => onSave(scope)}
+          className="w-full bg-accent-600 hover:bg-accent-700 text-white">
+          {pending ? 'Saving…' : 'Save'}
+        </Button>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AddKioskDialog({ branchId, departments, counters, onCreated, full }: {
+  full: boolean
   branchId: string
   departments: SchoolDepartmentDTO[]
   counters: SchoolCounterDTO[]
@@ -377,7 +410,7 @@ function AddKioskDialog({ branchId, departments, counters, onCreated }: {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" className="bg-accent-600 hover:bg-accent-700 text-white">
+        <Button size="sm" disabled={full} className="bg-accent-600 hover:bg-accent-700 text-white">
           <Plus className="size-4" />
           Add Kiosk
         </Button>
@@ -458,7 +491,8 @@ function AddKioskDialog({ branchId, departments, counters, onCreated }: {
   )
 }
 
-function AddScreenDialog({ branchId, departments, counters, onCreated }: {
+function AddScreenDialog({ branchId, departments, counters, onCreated, full }: {
+  full: boolean
   branchId: string
   departments: SchoolDepartmentDTO[]
   counters: SchoolCounterDTO[]
@@ -486,7 +520,7 @@ function AddScreenDialog({ branchId, departments, counters, onCreated }: {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" className="bg-accent-600 hover:bg-accent-700 text-white">
+        <Button size="sm" disabled={full} className="bg-accent-600 hover:bg-accent-700 text-white">
           <Plus className="size-4" />
           Add Display
         </Button>
@@ -545,76 +579,3 @@ function AddScreenDialog({ branchId, departments, counters, onCreated }: {
   )
 }
 
-function EditScreenScope({ screen, departments, counters, pending, onSave }: {
-  screen: SchoolScreenDTO
-  departments: SchoolDepartmentDTO[]
-  counters: SchoolCounterDTO[]
-  pending: boolean
-  onSave: (scope: SchoolDeviceScope) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [scope, setScope] = useState(screen.scope)
-
-  return (
-    <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (v) setScope(screen.scope) }}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm">
-          <SlidersHorizontal className="size-3.5" />
-          What it shows
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{screen.name} — what it shows</DialogTitle>
-        </DialogHeader>
-        <p className="text-sm text-muted-foreground">
-          Leave everything unticked to show the whole school.
-        </p>
-        <ScopePicker departments={departments} counters={counters} value={scope} onChange={setScope} />
-        <Button disabled={pending}
-          onClick={() => { onSave(scope); setOpen(false) }}
-          className="w-full bg-accent-600 hover:bg-accent-700 text-white">
-          Save
-        </Button>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function EditKioskDepartments({ kiosk, departments, pending, onSave }: {
-  kiosk: SchoolKioskDTO
-  departments: SchoolDepartmentDTO[]
-  pending: boolean
-  onSave: (departmentIds: string[]) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [scope, setScope] = useState<SchoolDeviceScope>({ departmentIds: kiosk.departmentIds, counterIds: [] })
-
-  return (
-    <Dialog open={open} onOpenChange={(v) => {
-      setOpen(v)
-      if (v) setScope({ departmentIds: kiosk.departmentIds, counterIds: [] })
-    }}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm">
-          <SlidersHorizontal className="size-3.5" />
-          Departments
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{kiosk.name} — departments</DialogTitle>
-        </DialogHeader>
-        <p className="text-sm text-muted-foreground">
-          Leave everything unticked to offer every department.
-        </p>
-        <ScopePicker departments={departments} value={scope} onChange={setScope} />
-        <Button disabled={pending}
-          onClick={() => { onSave(scope.departmentIds); setOpen(false) }}
-          className="w-full bg-accent-600 hover:bg-accent-700 text-white">
-          Save
-        </Button>
-      </DialogContent>
-    </Dialog>
-  )
-}

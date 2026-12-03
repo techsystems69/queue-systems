@@ -7,17 +7,26 @@ import { requireBranchManager } from '@/lib/dal/session'
 import { hasActiveKitchenCounter } from '@/lib/dal/counters'
 import { toQueueEntryDTO, toCounterDTO, type CounterDTO, type QueueEntryDTO, type DbCounter, type DbQueueEntry, type DbQueueState, type CounterType } from '@/lib/db/types'
 import { publishBusinessChange } from '@/lib/cache/businessCache'
+import { deviceQuotaError } from '@/lib/dal/limits'
+import { getDisplayColumns } from '@/lib/dal/display-columns'
+import { sanitizeCustomValues } from '@/lib/displayColumns'
 
 // ── Token auth helper ─────────────────────────────────────────
 async function verifyCounterToken(token: string) {
   const supabase = createSupabaseServiceClient()
   const { data } = await supabase
     .from('counters')
-    .select('id, customer_id, branch_id, type, is_active')
+    .select('id, customer_id, branch_id, name, type, is_active')
     .eq('counter_token', token)
     .single()
   if (!data || !data.is_active) return null
-  return data as { id: string; customer_id: string; branch_id: string; type: string; is_active: boolean }
+  return data as { id: string; customer_id: string; branch_id: string; name: string; type: string; is_active: boolean }
+}
+
+// Stamped on an order by the counter that calls or completes it — what the
+// counter-wise history counts.
+function servedBy(counter: { id: string; name: string }) {
+  return { serve_counter_id: counter.id, serve_counter_name: counter.name }
 }
 
 // If a branch has no active kitchen counter left, any waiting entries still
@@ -179,7 +188,14 @@ export async function counterUpdateKitchenStatusAction(
   if (entryRow.status !== 'waiting') return { error: 'Order is no longer in queue' }
 
   await supabase.from('queue_entries')
-    .update({ kitchen_status: newStatus })
+    .update({
+      kitchen_status: newStatus,
+      ...(newStatus === 'ready' && {
+        prep_counter_id: counter.id,
+        prep_counter_name: counter.name,
+        prepared_at: new Date().toISOString(),
+      }),
+    })
     .eq('id', entryId)
 
   await supabase.from('activity_logs').insert({
@@ -230,7 +246,12 @@ export async function counterCallNextAction(
 
     if (cur) {
       await supabase.from('queue_entries')
-        .update({ status: 'completed', completed_at: now })
+        .update({
+          status: 'completed',
+          completed_at: now,
+          // Called from the dashboard, so no counter yet: closing it counts here.
+          ...(!(cur as DbQueueEntry).serve_counter_id && servedBy(counter)),
+        })
         .eq('id', cur.id)
       await supabase.from('activity_logs').insert({
         customer_id: counter.customer_id,
@@ -263,7 +284,7 @@ export async function counterCallNextAction(
 
   await Promise.all([
     supabase.from('queue_entries')
-      .update({ status: 'in-progress', started_at: now, call_count: 1 })
+      .update({ status: 'in-progress', started_at: now, call_count: 1, ...servedBy(counter) })
       .eq('id', next.id),
     supabase.from('queue_state')
       .update({ current_serving_number: next.queue_number, updated_at: now })
@@ -342,7 +363,7 @@ export async function counterCallEntryAction(
       call_count: newCallCount,
       ...(isRecall
         ? { recall_count: (entry.recall_count ?? 0) + 1 }
-        : { status: 'in-progress', started_at: now }),
+        : { status: 'in-progress', started_at: now, ...servedBy(counter) }),
     }).eq('id', entry.id),
   ]
 
@@ -414,7 +435,7 @@ export async function counterCompleteEntryAction(
   const entry = entryRow as DbQueueEntry
 
   await supabase.from('queue_entries')
-    .update({ status: 'completed', completed_at: now })
+    .update({ status: 'completed', completed_at: now, ...servedBy(counter) })
     .eq('id', entryId)
 
   await supabase.from('activity_logs').insert({
@@ -446,7 +467,8 @@ export async function counterCreateEntryAction(
   counterToken: string,
   billNumber: string,
   customerName = '',
-  phone = ''
+  phone = '',
+  customFields: Record<string, string> = {}
 ): Promise<CounterEntryActionResult> {
   if (!billNumber.trim()) return { error: 'Bill number is required' }
 
@@ -464,6 +486,9 @@ export async function counterCreateEntryAction(
   if (numErr || numData == null) return { error: 'Failed to assign queue number' }
 
   const queueNumber = numData as number
+  const custom = Object.keys(customFields).length
+    ? sanitizeCustomValues(customFields, await getDisplayColumns(counter.customer_id))
+    : {}
   // A delivery or call counter creating an entry is registering a bill that's
   // already made — skip the kitchen stage so it's immediately callable.
   const needsKitchen = counter.type === 'delivery' || counter.type === 'call'
@@ -482,6 +507,9 @@ export async function counterCreateEntryAction(
       status: 'waiting',
       kitchen_status: needsKitchen ? 'pending' : 'ready',
       source: 'admin',
+      custom_fields: custom,
+      order_counter_id: counter.id,
+      order_counter_name: counter.name,
     })
     .select()
     .single()
@@ -587,6 +615,9 @@ export async function createCounterAction(
 
   if (!branch) return { error: 'Branch not found' }
 
+  const quotaError = await deviceQuotaError(profile.customerId, parsed.data.branchId, 'counter')
+  if (quotaError) return { error: quotaError }
+
   const { data, error } = await supabase
     .from('counters')
     .insert({
@@ -625,6 +656,12 @@ export async function toggleCounterAction(
     .single()
 
   if (!existing) return { error: 'Counter not found' }
+
+  // Reactivating spends a slot just as creating does.
+  if (!existing.is_active) {
+    const quotaError = await deviceQuotaError(profile.customerId, branchId, 'counter')
+    if (quotaError) return { error: quotaError }
+  }
 
   const { data, error } = await supabase
     .from('counters')

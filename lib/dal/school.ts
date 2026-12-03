@@ -16,6 +16,7 @@ import { cached } from '@/lib/cache/store'
 import { keys, TTL } from '@/lib/cache/schoolCache'
 import { SCHOOL_TOKEN_PAGE_SIZE } from '@/lib/school/constants'
 import { getSchoolPublicTrackingEnabled } from '@/lib/dal/school-limits'
+import { getDisplayColumns } from '@/lib/dal/display-columns'
 
 // Reads use the service-role client and rely on the requireX() guards in
 // lib/dal/session.ts — RLS in this schema is self-referentially broken, so the
@@ -294,6 +295,9 @@ export const getSchoolBoard = cache(async (screenToken: string): Promise<SchoolB
 
     if (error || !data) return { value: { status: 'not-found' } as SchoolBoardPacket, cacheable: false }
     const packet = data as SchoolBoardPacket
+    if (packet.status === 'ok' && packet.customerId) {
+      packet.columns = await getDisplayColumns(packet.customerId)
+    }
     return {
       value: packet,
       branchId: packet.branchId ?? null,

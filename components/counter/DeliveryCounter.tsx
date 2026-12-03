@@ -19,6 +19,8 @@ import { CounterAlertBar } from '@/components/counter/CounterAlertBar'
 import { AlertToggle } from '@/components/counter/AlertToggle'
 import { ConsoleFrame, ConsoleLoading, TaskSplit, ElapsedPill, useNow, minutesSince, useTapGuard } from '@/components/counter/console'
 import type { QueueEntryDTO } from '@/lib/db/types'
+import { CustomFieldInputs } from '@/components/counter/CustomFieldInputs'
+import type { DisplayColumn } from '@/lib/displayColumns'
 
 const MAX_SEARCH_LENGTH = 20
 
@@ -28,6 +30,8 @@ interface Props {
   counterName: string
   counterToken: string
   presenceEnabled?: boolean
+  /** Custom TV columns staff fill in when registering a bill here. */
+  fields?: DisplayColumn[]
 }
 
 /*
@@ -35,10 +39,11 @@ interface Props {
  * §5.2): one order out for delivery (or up next) at a time — no FIFO lane,
  * the list below the hero is informational.
  */
-export function DeliveryCounter({ branchId, counterId, counterName, counterToken, presenceEnabled = false }: Props) {
+export function DeliveryCounter({ branchId, counterId, counterName, counterToken, presenceEnabled = false, fields = [] }: Props) {
   const { entries, isPaused, isLoading } = useRealtimeQueue(branchId)
   const [pending, startTransition] = useTransition()
   const [search, setSearch] = useState('')
+  const [customValues, setCustomValues] = useState<Record<string, string>>({})
   const [searchFocused, setSearchFocused] = useState(false)
   const searchBarRef = useRef<HTMLDivElement>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
@@ -129,7 +134,7 @@ export function DeliveryCounter({ branchId, counterId, counterName, counterToken
     const trimmed = search.trim()
     if (!trimmed) return
     startTransition(async () => {
-      const result = await counterCreateEntryAction(branchId, counterToken, trimmed)
+      const result = await counterCreateEntryAction(branchId, counterToken, trimmed, '', '', customValues)
       if (result.error || !result.entry) {
         toast.error(result.error ?? 'Failed to create token')
         return
@@ -138,6 +143,7 @@ export function DeliveryCounter({ branchId, counterId, counterName, counterToken
       if (callResult.error) toast.error(callResult.error)
       toast.success(`Queue #${result.entry.queueNumber} — Bill ${result.entry.billNumber} created`)
       setSearch('')
+      setCustomValues({})
       setSearchFocused(false)
     })
   }
@@ -238,6 +244,7 @@ export function DeliveryCounter({ branchId, counterId, counterName, counterToken
                             <p className="text-sm text-slate-400">No matching order — create a new token</p>
                           </div>
                         </div>
+                        <CustomFieldInputs fields={fields} values={customValues} onChange={setCustomValues} onSubmit={handleCreateToken} />
                         <button
                           type="button"
                           disabled={pending}

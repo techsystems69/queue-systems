@@ -28,6 +28,7 @@ export default async function DistributorCustomersPage() {
         vertical: (p.vertical ?? null) as CustomerVertical | null,
         default_department_limit: (p.default_department_limit ?? null) as number | null,
         default_counter_limit: (p.default_counter_limit ?? null) as number | null,
+        max_screens_per_branch: p.max_screens_per_branch as number,
       }))
     })(),
   ])

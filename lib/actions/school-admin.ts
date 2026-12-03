@@ -9,6 +9,7 @@ import { createPairingCode } from '@/lib/dal/device-pairing'
 import {
   getSchoolDepartmentQuota, getSchoolCounterQuota, quotaReachedMessage,
 } from '@/lib/dal/school-limits'
+import { deviceQuotaError } from '@/lib/dal/limits'
 import {
   toSchoolDepartmentDTO, toSchoolCounterDTO, toSchoolSettingsDTO,
   type SchoolDepartmentDTO, type SchoolCounterDTO, type SchoolSettingsDTO,
@@ -720,28 +721,6 @@ const ScopeSchema = z.object({
   counterIds: z.array(z.string().uuid()).max(100).default([]),
 })
 
-// The plan's max_screens_per_branch, shared by every way a screen gets made.
-async function screenQuotaError(customerId: string, branchId: string): Promise<string | null> {
-  const supabase = createSupabaseServiceClient()
-  const { count } = await supabase
-    .from('screens')
-    .select('*', { count: 'exact', head: true })
-    .eq('branch_id', branchId)
-    .eq('is_active', true)
-
-  const { data: planData } = await supabase
-    .from('customers')
-    .select('plans(max_screens_per_branch)')
-    .eq('id', customerId)
-    .single()
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const maxScreens = (planData as any)?.plans?.max_screens_per_branch ?? 2
-  return (count ?? 0) >= maxScreens
-    ? `You have reached the maximum number of screens (${maxScreens}) for this branch on your plan.`
-    : null
-}
-
 async function writeScreenScope(screenId: string, scope: SchoolDeviceScope) {
   const supabase = createSupabaseServiceClient()
   await Promise.all([
@@ -802,7 +781,7 @@ export async function createSchoolScreenAction(
   ])
   if (!departmentIds || !counterIds) return { error: 'Unknown department or counter' }
 
-  const quotaError = await screenQuotaError(profile.customerId, branchId)
+  const quotaError = await deviceQuotaError(profile.customerId, branchId, 'screen')
   if (quotaError) return { error: quotaError }
 
   const supabase = createSupabaseServiceClient()
@@ -917,6 +896,9 @@ export async function createSchoolKioskAction(
     if (!owned) return { error: 'Unknown department' }
     departmentIds = owned
   }
+
+  const quotaError = await deviceQuotaError(profile.customerId, branchId, 'kiosk')
+  if (quotaError) return { error: quotaError }
 
   const supabase = createSupabaseServiceClient()
   const { data, error } = await supabase
@@ -1074,7 +1056,12 @@ export async function provisionSchoolDeskAction(input: {
   const cq = await getSchoolCounterQuota(profile.customerId, branchId)
   if (cq.remaining <= 0) return { error: quotaReachedMessage('counter', cq.limit) }
   if (withDisplay) {
-    const quotaError = await screenQuotaError(profile.customerId, branchId)
+    const quotaError = await deviceQuotaError(profile.customerId, branchId, 'screen')
+    if (quotaError) return { error: quotaError }
+  }
+
+  if (withKiosk) {
+    const quotaError = await deviceQuotaError(profile.customerId, branchId, 'kiosk')
     if (quotaError) return { error: quotaError }
   }
 

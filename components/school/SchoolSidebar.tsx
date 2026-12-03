@@ -7,7 +7,7 @@ import { Separator } from '@/components/ui/separator'
 import { logoutAction } from '@/lib/actions/auth'
 import {
   LayoutDashboard, Building2, MonitorCheck, Tv, ListOrdered,
-  BarChart2, Settings, Users, LogOut, GraduationCap, Megaphone,
+  BarChart2, Settings, Users, LogOut, GraduationCap, Megaphone, CalendarDays,
 } from 'lucide-react'
 
 const navItems = [
@@ -17,6 +17,7 @@ const navItems = [
   { href: '/school/screens',     label: 'TV Screens',  icon: Tv },
   { href: '/school/ads',         label: 'Ads & Media', icon: Megaphone },
   { href: '/school/tokens',      label: 'Token History', icon: ListOrdered },
+  { href: '/school/counter-history', label: 'Counter History', icon: CalendarDays },
   { href: '/school/reports',     label: 'Reports',     icon: BarChart2 },
   { href: '/school/users',       label: 'Users',       icon: Users },
   { href: '/school/settings',    label: 'Settings',    icon: Settings },

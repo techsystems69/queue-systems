@@ -7,11 +7,13 @@ import { cn } from '@/lib/utils'
 import { logoutAction } from '@/lib/actions/auth'
 import {
   LayoutDashboard, MonitorCheck, Image, Tv, ScrollText, LogOut, ListOrdered, ChevronDown, ExternalLink,
+  CalendarDays,
 } from 'lucide-react'
 import type { CounterDTO } from '@/lib/db/types'
 
 const navItems = [
   { href: '/branch',          label: 'Overview', icon: LayoutDashboard },
+  { href: '/branch/history',  label: 'Counter History', icon: CalendarDays },
   { href: '/branch/ads',      label: 'Ads',       icon: Image },
   { href: '/branch/screens',  label: 'Screens',   icon: Tv },
   { href: '/branch/logs',     label: 'Logs',      icon: ScrollText },

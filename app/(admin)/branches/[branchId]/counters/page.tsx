@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { requireAdmin } from '@/lib/dal/session'
 import { getBranch } from '@/lib/dal/branches'
 import { getCounters } from '@/lib/dal/counters'
+import { getDeviceQuota } from '@/lib/dal/limits'
 import { CountersManager } from '@/components/admin/CountersManager'
 import { BranchNav } from '@/components/admin/BranchNav'
 import { ChevronLeft } from 'lucide-react'
@@ -16,9 +17,10 @@ interface Props {
 export default async function BranchCountersPage({ params }: Props) {
   const { branchId } = await params
   const profile = await requireAdmin()
-  const [branch, counters] = await Promise.all([
+  const [branch, counters, quota] = await Promise.all([
     getBranch(branchId, profile.customerId),
     getCounters(profile.customerId, branchId),
+    getDeviceQuota(profile.customerId, branchId, 'counter'),
   ])
 
   if (!branch) notFound()
@@ -35,7 +37,7 @@ export default async function BranchCountersPage({ params }: Props) {
         </div>
         <BranchNav branchId={branchId} active="counters" />
       </div>
-      <CountersManager branchId={branchId} initialCounters={counters} presenceEnabled={branch.counterPresenceEnabled} />
+      <CountersManager branchId={branchId} initialCounters={counters} presenceEnabled={branch.counterPresenceEnabled} limit={quota.limit} />
     </div>
   )
 }

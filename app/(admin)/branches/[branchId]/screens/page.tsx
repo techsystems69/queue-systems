@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { requireProfile } from '@/lib/dal/session'
 import { getBranch } from '@/lib/dal/branches'
 import { getScreens } from '@/lib/dal/screens'
+import { getDeviceQuota } from '@/lib/dal/limits'
 import { getAvailableAdsForBranch, getScreenAdsMap } from '@/lib/dal/ads'
 import { ScreensManager } from '@/components/admin/ScreensManager'
 import { ChevronLeft } from 'lucide-react'
@@ -17,11 +18,12 @@ interface Props {
 export default async function BranchScreensPage({ params }: Props) {
   const { branchId } = await params
   const profile = await requireProfile()
-  const [branch, screens, availableAds, screenAdsMap] = await Promise.all([
+  const [branch, screens, availableAds, screenAdsMap, quota] = await Promise.all([
     getBranch(branchId, profile.customerId),
     getScreens(branchId, profile.customerId),
     getAvailableAdsForBranch(profile.customerId, branchId),
     getScreenAdsMap(branchId),
+    getDeviceQuota(profile.customerId, branchId, 'screen'),
   ])
 
   if (!branch) notFound()
@@ -38,7 +40,7 @@ export default async function BranchScreensPage({ params }: Props) {
         </div>
         <BranchNav branchId={branchId} active="screens" />
       </div>
-      <ScreensManager branchId={branchId} initialScreens={screens} availableAds={availableAds} screenAdsMap={screenAdsMap} />
+      <ScreensManager branchId={branchId} initialScreens={screens} availableAds={availableAds} screenAdsMap={screenAdsMap} limit={quota.limit} />
     </div>
   )
 }

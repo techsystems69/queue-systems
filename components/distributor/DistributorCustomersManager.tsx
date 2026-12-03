@@ -20,6 +20,9 @@ import { dirFor, LOCALE_LABEL, regionLocales } from '@/lib/region'
 import { Plus, Power, Copy, Check, Key, SlidersHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { CustomerDTO } from '@/lib/db/types'
+import { BusinessSetupDialog } from '@/components/distributor/BusinessSetupDialog'
+import { DisplayColumnsEditor } from '@/components/distributor/DisplayColumnsEditor'
+import { LimitInput } from '@/components/distributor/LimitInput'
 
 interface Plan {
   id: string
@@ -29,6 +32,7 @@ interface Plan {
   vertical?: CustomerVertical | null
   default_department_limit?: number | null
   default_counter_limit?: number | null
+  max_screens_per_branch: number
 }
 type CustomerWithPlan = CustomerDTO & { planName?: string }
 
@@ -42,6 +46,11 @@ interface Props {
 // A plan scoped to another vertical can't be sold under this one.
 function plansForVertical(plans: Plan[], vertical: CustomerVertical): Plan[] {
   return plans.filter(p => !p.vertical || p.vertical === vertical)
+}
+
+// The screen ceiling a customer inherits until one is set for them.
+function planScreens(plans: Plan[], customer: CustomerDTO | null): number {
+  return plans.find(p => p.id === customer?.planId)?.max_screens_per_branch ?? 2
 }
 
 const INIT: { error?: string; licenseKey?: string } = {}
@@ -214,6 +223,12 @@ export function DistributorCustomersManager({ customers, plans, identities }: Pr
                   {/* What this tenant is entitled to build, per branch. The
                       tenant cannot raise it — that is the point of it living
                       here. */}
+                  {c.vertical === 'business' && (
+                    <span className="text-[10px] font-medium text-muted-foreground tabular-nums">
+                      {c.maxBusinessCounters} counter{c.maxBusinessCounters === 1 ? '' : 's'}
+                      {' · '}{c.maxScreens ?? planScreens(plans, c)} TV
+                    </span>
+                  )}
                   {c.vertical === 'school' && (
                     <span className="text-[10px] font-medium text-muted-foreground tabular-nums">
                       {c.maxSchoolDepartments} dept · {c.maxSchoolCounters} counter
@@ -253,6 +268,17 @@ export function DistributorCustomersManager({ customers, plans, identities }: Pr
                   </SelectContent>
                 </Select>
                 */}
+                {c.vertical === 'business' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs px-2"
+                    onClick={() => setSetupFor(c)}
+                  >
+                    <SlidersHorizontal className="size-3.5 mr-1" />
+                    Hotel setup
+                  </Button>
+                )}
                 {c.vertical === 'school' && (
                   <Button
                     variant="outline"
@@ -312,7 +338,13 @@ export function DistributorCustomersManager({ customers, plans, identities }: Pr
         </div>
       </div>
 
+      <BusinessSetupDialog
+        customer={setupFor?.vertical === 'business' ? setupFor : null}
+        planScreens={planScreens(plans, setupFor)}
+        onClose={() => setSetupFor(null)}
+      />
       <SchoolSetupDialog
+        planScreens={planScreens(plans, setupFor)}
         customer={setupFor?.vertical === 'school' ? setupFor : null}
         branches={setupFor ? identities[setupFor.id] ?? [] : []}
         onClose={() => setSetupFor(null)}
@@ -332,7 +364,8 @@ export function DistributorCustomersManager({ customers, plans, identities }: Pr
 // its department/counter allowance. Two scopes in one dialog — identity is per
 // branch, the allowance is per customer and applies at every branch — so each
 // section saves on its own rather than sharing one ambiguous button.
-function SchoolSetupDialog({ customer, branches, onClose }: {
+function SchoolSetupDialog({ customer, branches, planScreens, onClose }: {
+  planScreens: number
   customer: CustomerWithPlan | null
   branches: SchoolBranchIdentity[]
   onClose: () => void
@@ -340,6 +373,8 @@ function SchoolSetupDialog({ customer, branches, onClose }: {
   const [forId, setForId] = useState<string | null>(null)
   const [departments, setDepartments] = useState('1')
   const [counters, setCounters] = useState('1')
+  const [kiosks, setKiosks] = useState('0')
+  const [screens, setScreens] = useState('2')
   const [publicTracking, setPublicTracking] = useState(false)
   const [savingLimits, setSavingLimits] = useState(false)
 
@@ -366,6 +401,8 @@ function SchoolSetupDialog({ customer, branches, onClose }: {
     setForId(customer.id)
     setDepartments(String(customer.maxSchoolDepartments))
     setCounters(String(customer.maxSchoolCounters))
+    setKiosks(String(customer.maxSchoolKiosks))
+    setScreens(String(customer.maxScreens ?? planScreens))
     setPublicTracking(customer.schoolPublicTrackingEnabled)
     loadBranch(branches[0]?.branchId ?? '', branches, customer.name)
   }
@@ -376,6 +413,8 @@ function SchoolSetupDialog({ customer, branches, onClose }: {
     const r = await setCustomerSchoolLimitsAction(customer.id, {
       maxSchoolDepartments: Number(departments),
       maxSchoolCounters: Number(counters),
+      maxSchoolKiosks: Number(kiosks),
+      maxScreens: Number(screens),
       publicTrackingEnabled: publicTracking,
     })
     setSavingLimits(false)
@@ -465,7 +504,8 @@ function SchoolSetupDialog({ customer, branches, onClose }: {
           <div>
             <h3 className="text-sm font-semibold text-gray-900">Limits</h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              How many departments and counters this school can run at each branch.
+              The most this school can add at each branch. Extra kiosks are on top of
+              the main kiosk every branch already has.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -491,6 +531,8 @@ function SchoolSetupDialog({ customer, branches, onClose }: {
                 onChange={(e) => setCounters(e.target.value)}
               />
             </div>
+            <LimitInput id="maxSchoolKiosks" label="Extra kiosks" value={kiosks} onChange={setKiosks} />
+            <LimitInput id="maxScreens" label="TV screens" value={screens} onChange={setScreens} />
           </div>
           <p className="text-xs text-muted-foreground">
             Lowering a number never removes anything the school already built — it just
@@ -513,6 +555,15 @@ function SchoolSetupDialog({ customer, branches, onClose }: {
             {savingLimits ? 'Saving…' : 'Save Limits'}
           </Button>
         </section>
+
+        {customer && (
+          <DisplayColumnsEditor
+            key={customer.id}
+            customerId={customer.id}
+            vertical="school"
+            initial={customer.displayColumns}
+          />
+        )}
 
         <div className="flex justify-end">
           <Button variant="outline" onClick={onClose}>Done</Button>

@@ -1,4 +1,5 @@
 import { requireSchoolContext } from '@/lib/dal/school-context'
+import { getDeviceQuota } from '@/lib/dal/limits'
 import {
   getSchoolCounters, getSchoolDepartments, getSchoolKiosks, getSchoolScreens,
 } from '@/lib/dal/school'
@@ -7,17 +8,19 @@ import { SchoolScreensManager } from '@/components/school/SchoolScreensManager'
 export const dynamic = 'force-dynamic'
 
 export default async function SchoolScreensPage() {
-  const { branch } = await requireSchoolContext()
+  const { branch, profile } = await requireSchoolContext()
 
   // Screens are the shared table — reusing it is what gives the school board
   // the ads cascade, the plan quota and presence for free. `kind` is what
   // makes one a school board. Each carries an optional scope (departments /
   // counters); kiosks beyond the branch-token one live in school_kiosks.
-  const [screens, kiosks, counters, departments] = await Promise.all([
+  const [screens, kiosks, counters, departments, screenQuota, kioskQuota] = await Promise.all([
     getSchoolScreens(branch.id),
     getSchoolKiosks(branch.id),
     getSchoolCounters(branch.id),
     getSchoolDepartments(branch.id, { activeOnly: true }),
+    getDeviceQuota(profile.customerId, branch.id, 'screen'),
+    getDeviceQuota(profile.customerId, branch.id, 'kiosk'),
   ])
 
   return (
@@ -36,6 +39,8 @@ export default async function SchoolScreensPage() {
         kiosks={kiosks}
         counters={counters}
         departments={departments}
+        screenQuota={screenQuota}
+        kioskQuota={kioskQuota}
       />
     </div>
   )

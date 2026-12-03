@@ -13,6 +13,8 @@ import { formatTime, formatDate } from '@/lib/queueUtils'
 import { silentPrint, buildReceiptHtml } from '@/lib/silentPrint'
 import { isAndroid, printViaRawBT } from '@/lib/rawbtPrint'
 import type { QueueEntryDTO } from '@/lib/db/types'
+import { CustomFieldInputs } from '@/components/counter/CustomFieldInputs'
+import type { DisplayColumn } from '@/lib/displayColumns'
 
 interface Props {
   branchId: string
@@ -23,13 +25,15 @@ interface Props {
   silentPrintEnabled: boolean
   printerName: string
   presenceEnabled?: boolean
+  /** Custom TV columns staff fill in per order. */
+  fields?: DisplayColumn[]
 }
 
 const MAX_BILL_LENGTH = 12
 const HIGHLIGHT_DURATION_MS = 3000
 
 export function OrderCounter({
-  branchId, counterId, counterName, counterToken, branchName, silentPrintEnabled, printerName, presenceEnabled = false,
+  branchId, counterId, counterName, counterToken, branchName, silentPrintEnabled, printerName, presenceEnabled = false, fields = [],
 }: Props) {
   const { entries, isLoading } = useRealtimeQueue(branchId)
   const [pending, startTransition] = useTransition()
@@ -37,6 +41,7 @@ export function OrderCounter({
 
   const [billNumber, setBillNumber] = useState('')
   const [customerName, setCustomerName] = useState('')
+  const [customValues, setCustomValues] = useState<Record<string, string>>({})
   const [printEntry, setPrintEntry] = useState<QueueEntryDTO | null>(null)
   const [highlightId, setHighlightId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -101,7 +106,7 @@ export function OrderCounter({
     const trimmed = billNumber.trim()
     if (!trimmed) return
     startTransition(async () => {
-      const result = await counterCreateEntryAction(branchId, counterToken, trimmed, customerName.trim())
+      const result = await counterCreateEntryAction(branchId, counterToken, trimmed, customerName.trim(), '', customValues)
       if (result.error) {
         toast.error(result.error)
         return
@@ -114,6 +119,7 @@ export function OrderCounter({
         // the new entry is highlighted in the recent orders list instead.
         setBillNumber('')
         setCustomerName('')
+        setCustomValues({})
 
         setHighlightId(result.entry.id)
         if (highlightTimer.current) clearTimeout(highlightTimer.current)
@@ -210,6 +216,8 @@ export function OrderCounter({
                       />
                     </div>
 
+                    <CustomFieldInputs fields={fields} values={customValues} onChange={setCustomValues} onSubmit={handleSubmit} />
+
                     {/* Keypad: dimensional keys + tall gradient Create Ticket. */}
                     <div className="grid grid-cols-4 gap-2 flex-1 min-h-0">
                       <div className="col-span-3 grid grid-cols-3 grid-rows-4 gap-2 min-h-0">
@@ -282,6 +290,9 @@ export function OrderCounter({
                                 <p className="text-sm font-bold text-slate-800 truncate">
                                   Bill {entry.billNumber}
                                   {entry.customerName && <span className="font-normal text-slate-400"> · {entry.customerName}</span>}
+                                  {fields.map((f) => entry.customFields?.[f.id] && (
+                                    <span key={f.id} className="font-normal text-slate-400"> · {entry.customFields[f.id]}</span>
+                                  ))}
                                 </p>
                                 <div className="flex items-center gap-1.5 mt-0.5">
                                   <span className="text-xs text-slate-400 tabular-nums">{formatTime(entry.joinedAt)}</span>

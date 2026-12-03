@@ -5,9 +5,14 @@ import { z } from 'zod'
 import { createSupabaseServiceClient } from '@/lib/db/server'
 import { requireDistributor } from '@/lib/dal/session'
 import type { CustomerVertical, DistributorStats } from '@/lib/db/types'
-import { MAX_SCHOOL_ENTITLEMENT, MAX_HOSPITAL_ENTITLEMENT } from '@/lib/db/types'
+import { MAX_SCHOOL_ENTITLEMENT, MAX_HOSPITAL_ENTITLEMENT, MAX_DEVICE_ENTITLEMENT } from '@/lib/db/types'
 import { DEFAULT_VERTICAL, DISTRIBUTOR_VERTICALS, isSellableVertical } from '@/lib/verticals'
 import { regionLocales } from '@/lib/region'
+import {
+  MAX_COLUMN_LABEL, MAX_DISPLAY_COLUMNS, parseDisplayColumns, supportsDisplayColumns,
+  type DisplayColumn,
+} from '@/lib/displayColumns'
+import { publishCustomerChange } from '@/lib/cache/schoolCache'
 import { seedDefaultHospitalDepartments } from '@/lib/hospital/defaultDepartments'
 
 const LICENSE_KEY_VALIDITY_DAYS = 30
@@ -297,6 +302,8 @@ export async function changePlanAction(customerId: string, planId: string): Prom
 const SchoolLimitsSchema = z.object({
   maxSchoolDepartments: z.coerce.number().int().min(0).max(MAX_SCHOOL_ENTITLEMENT),
   maxSchoolCounters: z.coerce.number().int().min(0).max(MAX_SCHOOL_ENTITLEMENT),
+  maxSchoolKiosks: z.coerce.number().int().min(0).max(MAX_DEVICE_ENTITLEMENT),
+  maxScreens: z.coerce.number().int().min(0).max(MAX_DEVICE_ENTITLEMENT),
   // Public QR-tracking add-on. See
   // supabase/migrations/20260902_school_public_tracking.sql — this is the
   // sale; the school's own on/off switch on /school/settings only takes
@@ -309,6 +316,8 @@ export async function setCustomerSchoolLimitsAction(
   limits: {
     maxSchoolDepartments: number
     maxSchoolCounters: number
+    maxSchoolKiosks: number
+    maxScreens: number
     publicTrackingEnabled: boolean
   }
 ): Promise<{ error?: string }> {
@@ -325,6 +334,8 @@ export async function setCustomerSchoolLimitsAction(
     .update({
       max_school_departments: parsed.data.maxSchoolDepartments,
       max_school_counters: parsed.data.maxSchoolCounters,
+      max_school_kiosks: parsed.data.maxSchoolKiosks,
+      max_screens: parsed.data.maxScreens,
       school_public_tracking_enabled: parsed.data.publicTrackingEnabled,
       updated_at: new Date().toISOString(),
     })
@@ -332,6 +343,87 @@ export async function setCustomerSchoolLimitsAction(
 
   if (error) return { error: 'Could not update the limits' }
 
+  revalidatePath('/distributor/customers')
+  return {}
+}
+
+// ── Hotel entitlements ────────────────────────────────────────
+// Counters and TV screens a hotel tenant may run, per branch. Same rule as
+// school: sold capacity, raised only from here, and lowering it never removes
+// anything already built.
+const BusinessLimitsSchema = z.object({
+  maxBusinessCounters: z.coerce.number().int().min(0).max(MAX_DEVICE_ENTITLEMENT),
+  maxScreens: z.coerce.number().int().min(0).max(MAX_DEVICE_ENTITLEMENT),
+})
+
+export async function setCustomerBusinessLimitsAction(
+  customerId: string,
+  limits: { maxBusinessCounters: number; maxScreens: number }
+): Promise<{ error?: string }> {
+  await requireDistributor()
+
+  const parsed = BusinessLimitsSchema.safeParse(limits)
+  if (!parsed.success) return { error: `Enter a number between 0 and ${MAX_DEVICE_ENTITLEMENT}` }
+
+  const { error } = await createSupabaseServiceClient()
+    .from('customers')
+    .update({
+      max_business_counters: parsed.data.maxBusinessCounters,
+      max_screens: parsed.data.maxScreens,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', customerId)
+
+  if (error) return { error: 'Could not update the limits' }
+
+  revalidatePath('/distributor/customers')
+  return {}
+}
+
+// ── TV board columns ──────────────────────────────────────────
+// Which columns this organisation's TV shows and what each is headed. There is
+// deliberately no tenant-side counterpart. An empty list restores the standard
+// board.
+const DisplayColumnsSchema = z
+  .array(z.object({
+    id: z.string().regex(/^[a-z0-9]{4,16}$/),
+    type: z.enum(['serial', 'token', 'status', 'bill', 'customer', 'counter', 'department', 'custom']),
+    label: z.string().trim().min(1, 'Every column needs a name').max(MAX_COLUMN_LABEL),
+  }))
+  .max(MAX_DISPLAY_COLUMNS, `A board fits at most ${MAX_DISPLAY_COLUMNS} columns`)
+
+export async function setCustomerDisplayColumnsAction(
+  customerId: string,
+  columns: DisplayColumn[]
+): Promise<{ error?: string }> {
+  await requireDistributor()
+
+  const parsed = DisplayColumnsSchema.safeParse(columns)
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
+
+  const service = createSupabaseServiceClient()
+  const { data: customer } = await service
+    .from('customers').select('vertical').eq('id', customerId).maybeSingle()
+  const vertical = (customer as { vertical?: string } | null)?.vertical
+  if (!vertical || !supportsDisplayColumns(vertical)) {
+    return { error: 'This system does not have configurable columns' }
+  }
+
+  const clean = parseDisplayColumns(parsed.data, vertical)
+  if (clean.length !== parsed.data.length) return { error: 'A column type is not available for this system' }
+  if (clean.length > 0 && !clean.some((c) => c.type === 'token' || c.type === 'bill')) {
+    return { error: 'Keep a token number or bill number column, so visitors can find themselves' }
+  }
+
+  const { error } = await service
+    .from('customers')
+    .update({ display_columns: clean.length ? clean : null, updated_at: new Date().toISOString() })
+    .eq('id', customerId)
+
+  if (error) return { error: 'Could not save the columns' }
+
+  // School boards are served from the in-process cache.
+  await publishCustomerChange(customerId)
   revalidatePath('/distributor/customers')
   return {}
 }

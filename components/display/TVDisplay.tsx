@@ -11,6 +11,9 @@ import { createSupabaseBrowserClient } from "@/lib/db/browser"
 import { useFitScale } from "@/lib/hooks/useFitScale"
 import type { TVTheme } from "@/components/display/displayThemes"
 import type { AnnouncementLang, AdDTO, TickerMessageDTO } from "@/lib/db/types"
+import { QueueColumnsTable } from "@/components/display/QueueColumnsTable"
+import { useDisplayColumns } from "@/lib/hooks/useDisplayColumns"
+import type { DisplayColumn } from "@/lib/displayColumns"
 
 // TTS engines read a plain number as a cardinal ("5397845" → "five million,
 // three hundred ninety-seven thousand..."), which is slow and easy to
@@ -38,10 +41,15 @@ interface Props {
   announcementLang?: AnnouncementLang
   ads?: AdDTO[]
   tickers?: TickerMessageDTO[]
+  /** Distributor-set table layout; empty keeps the standard board. */
+  columns?: DisplayColumn[]
+  screenToken?: string
 }
 
-export function TVDisplay({ theme, businessName, businessType, tickerText, branchId, announcementLang = 'en', ads, tickers }: Props) {
+export function TVDisplay({ theme, businessName, businessType, tickerText, branchId, announcementLang = 'en', ads, tickers, columns: initialColumns = [], screenToken }: Props) {
   const { entries, currentServingNumber } = useSupabaseQueue(branchId)
+  const columns = useDisplayColumns(screenToken, initialColumns)
+  const hasAds = (ads ?? []).some((a) => a.isActive)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [calledInfo, setCalledInfo] = useState<CalledInfo | null>(null)
   const [audioReady, setAudioReady] = useState(false)
@@ -232,6 +240,69 @@ export function TVDisplay({ theme, businessName, businessType, tickerText, branc
     }
   }, [])
 
+  // One-shot "now calling" cover, over whichever layout is showing.
+  const callingOverlay = (
+    <AnimatePresence>
+      {calledInfo && (
+        <motion.div
+          key={calledInfo.key}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.6 } }}
+          transition={{ duration: 0.25 }}
+          className="absolute inset-0 flex flex-col items-center justify-center z-10"
+          style={{ backgroundColor: theme.callingBg }}
+        >
+          <div className="flex flex-col items-center gap-1">
+            <p dir="rtl" className="font-medium" style={{ fontSize: "clamp(0.9rem, 1.4vw, 1.3rem)", color: theme.callingLabel }}>
+              جاري النداء
+            </p>
+            <p className="font-black uppercase tracking-[0.6em]" style={{ fontSize: "clamp(0.55rem, 0.9vw, 0.8rem)", color: theme.callingLabel }}>
+              Now Calling
+            </p>
+          </div>
+          {/* One-shot flash on call, per design-system v5 §5.5 — no loops. */}
+          <div ref={callingWrapRef} className="w-full px-6 flex justify-center overflow-hidden mt-6">
+            <div style={{ transform: `scale(${callingScale})`, transformOrigin: "center" }}>
+              <motion.p
+                ref={callingTextRef}
+                initial={{ scale: 0.92 }}
+                animate={{ scale: [0.92, 1.04, 1] }}
+                transition={{ duration: 0.3, ease: "easeOut" }}
+                dir="ltr"
+                className="font-black tabular-nums"
+                style={{ fontSize: "clamp(6rem, 16vw, 16rem)", lineHeight: 0.9, whiteSpace: "nowrap", color: theme.callingNum }}
+              >
+                {callingValue}
+              </motion.p>
+            </div>
+          </div>
+          <div className="mt-8 flex flex-col items-center gap-1">
+            <p dir="rtl" className="font-medium" style={{ fontSize: "clamp(0.9rem, 1.6vw, 1.4rem)", color: theme.callingSub }}>
+              يرجى التوجه إلى المنضدة
+            </p>
+            <p className="font-medium" style={{ fontSize: "clamp(0.75rem, 1.3vw, 1.1rem)", color: theme.callingSub }}>
+              Please proceed to the counter
+            </p>
+          </div>
+          {calledInfo.callCount > 1 && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mt-5 flex items-center gap-2 rounded-full px-5 py-2"
+              style={{ backgroundColor: theme.callingRecallBg, border: `1px solid ${theme.callingRecallBorder}` }}
+            >
+              <span className="size-2 rounded-full animate-pulse" style={{ backgroundColor: theme.callingRecallDot }} />
+              <span className="font-semibold uppercase tracking-widest" style={{ fontSize: "clamp(0.6rem, 0.9vw, 0.8rem)", color: theme.callingRecallText }}>
+                Recalled ×{calledInfo.callCount}
+              </span>
+            </motion.div>
+          )}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+
   return (
     <div
       className="h-screen w-screen overflow-hidden flex flex-col select-none"
@@ -293,199 +364,154 @@ export function TVDisplay({ theme, businessName, businessType, tickerText, branc
       </header>
 
       {/* MAIN */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* LEFT — 40% */}
-        <div className="flex flex-col overflow-hidden" style={{ width: "40%", borderRight: `1px solid ${theme.sectionBorder}` }}>
-          {/* NOW SERVING */}
-          <div
-            className="relative flex flex-col items-center justify-center overflow-hidden"
-            style={{ flex: 3, backgroundColor: theme.servingBg, borderBottom: `1px solid ${theme.servingBorder}` }}
-          >
-            <div className="flex flex-col items-center gap-1">
-              <p dir="rtl" className="font-medium" style={{ fontSize: "clamp(0.7rem, 1.1vw, 1rem)", color: theme.servingLabel }}>
-                يتم الخدمة الآن
-              </p>
-              <p className="font-black uppercase tracking-[0.5em]" style={{ fontSize: "clamp(0.55rem, 0.9vw, 0.8rem)", color: theme.servingLabel }}>
-                Now Serving
-              </p>
-            </div>
-            <div ref={servingWrapRef} className="w-full px-6 flex justify-center overflow-hidden mt-4">
-              <div style={{ transform: `scale(${servingScale})`, transformOrigin: "center" }}>
-                <AnimatePresence mode="wait">
-                  <motion.p
-                    key={currentServingNumber}
-                    ref={servingTextRef}
-                    variants={flipNumber}
-                    initial="initial"
-                    animate="animate"
-                    exit="exit"
-                    dir="ltr"
-                    className="font-black tabular-nums"
-                    style={{ fontSize: "clamp(6rem, 16vw, 16rem)", lineHeight: 0.9, whiteSpace: "nowrap", color: theme.servingNumber }}
-                  >
-                    {currentServingNumber || "—"}
-                  </motion.p>
-                </AnimatePresence>
-              </div>
-            </div>
-            <div className="flex flex-col items-center">
-              {currentEntry ? (
-                <motion.p
-                  key={currentEntry.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="mt-5 font-mono font-semibold"
-                  style={{ fontSize: "clamp(0.9rem, 1.8vw, 1.6rem)", color: theme.servingBill }}
-                >
-                  Bill {currentEntry.billNumber}
-                </motion.p>
-              ) : (
-                <p className="mt-5" style={{ fontSize: "clamp(0.8rem, 1.3vw, 1.1rem)", color: theme.servingEmpty }}>
-                  Waiting for next customer
-                </p>
-              )}
-            </div>
-
-            {/* CALLING OVERLAY */}
-            <AnimatePresence>
-              {calledInfo && (
-                <motion.div
-                  key={calledInfo.key}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0, transition: { duration: 0.6 } }}
-                  transition={{ duration: 0.25 }}
-                  className="absolute inset-0 flex flex-col items-center justify-center z-10"
-                  style={{ backgroundColor: theme.callingBg }}
-                >
-                  <div className="flex flex-col items-center gap-1">
-                    <p dir="rtl" className="font-medium" style={{ fontSize: "clamp(0.9rem, 1.4vw, 1.3rem)", color: theme.callingLabel }}>
-                      جاري النداء
-                    </p>
-                    <p className="font-black uppercase tracking-[0.6em]" style={{ fontSize: "clamp(0.55rem, 0.9vw, 0.8rem)", color: theme.callingLabel }}>
-                      Now Calling
-                    </p>
-                  </div>
-                  {/* One-shot flash on call, per design-system v5 §5.5 — no loops. */}
-                  <div ref={callingWrapRef} className="w-full px-6 flex justify-center overflow-hidden mt-6">
-                    <div style={{ transform: `scale(${callingScale})`, transformOrigin: "center" }}>
-                      <motion.p
-                        ref={callingTextRef}
-                        initial={{ scale: 0.92 }}
-                        animate={{ scale: [0.92, 1.04, 1] }}
-                        transition={{ duration: 0.3, ease: "easeOut" }}
-                        dir="ltr"
-                        className="font-black tabular-nums"
-                        style={{ fontSize: "clamp(6rem, 16vw, 16rem)", lineHeight: 0.9, whiteSpace: "nowrap", color: theme.callingNum }}
-                      >
-                        {callingValue}
-                      </motion.p>
-                    </div>
-                  </div>
-                  <div className="mt-8 flex flex-col items-center gap-1">
-                    <p dir="rtl" className="font-medium" style={{ fontSize: "clamp(0.9rem, 1.6vw, 1.4rem)", color: theme.callingSub }}>
-                      يرجى التوجه إلى المنضدة
-                    </p>
-                    <p className="font-medium" style={{ fontSize: "clamp(0.75rem, 1.3vw, 1.1rem)", color: theme.callingSub }}>
-                      Please proceed to the counter
-                    </p>
-                  </div>
-                  {calledInfo.callCount > 1 && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="mt-5 flex items-center gap-2 rounded-full px-5 py-2"
-                      style={{ backgroundColor: theme.callingRecallBg, border: `1px solid ${theme.callingRecallBorder}` }}
-                    >
-                      <span className="size-2 rounded-full animate-pulse" style={{ backgroundColor: theme.callingRecallDot }} />
-                      <span className="font-semibold uppercase tracking-widest" style={{ fontSize: "clamp(0.6rem, 0.9vw, 0.8rem)", color: theme.callingRecallText }}>
-                        Recalled ×{calledInfo.callCount}
-                      </span>
-                    </motion.div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
+      {columns.length > 0 ? (
+        <div className="flex flex-1 overflow-hidden">
+          <div className="relative min-w-0 overflow-hidden" style={{ flex: 62 }}>
+            <QueueColumnsTable columns={columns} entries={entries} theme={theme} />
+            {callingOverlay}
           </div>
-
-          {/* NEXT IN LINE + RECENTLY SERVED */}
-          <div className="flex overflow-hidden" style={{ flex: 2 }}>
+          {hasAds && (
+            <div className="min-w-0 overflow-hidden" style={{ flex: 38, borderLeft: `1px solid ${theme.sectionBorder}` }}>
+              <AdPanel ads={ads} />
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-1 overflow-hidden">
+          {/* LEFT — 40% */}
+          <div className="flex flex-col overflow-hidden" style={{ width: "40%", borderRight: `1px solid ${theme.sectionBorder}` }}>
+            {/* NOW SERVING */}
             <div
-              className="flex flex-1 flex-col overflow-hidden px-4 py-3"
-              style={{ backgroundColor: theme.nextBg, borderRight: `1px solid ${theme.sectionBorder}` }}
+              className="relative flex flex-col items-center justify-center overflow-hidden"
+              style={{ flex: 3, backgroundColor: theme.servingBg, borderBottom: `1px solid ${theme.servingBorder}` }}
             >
-              <p className="shrink-0 font-black uppercase tracking-[0.4em] mb-2" style={{ fontSize: "clamp(0.5rem, 0.8vw, 0.7rem)", color: theme.sectionLabel }}>
-                Next in Line
-              </p>
-              <div className="flex-1 overflow-hidden flex flex-col gap-1.5">
-                <AnimatePresence>
-                  {nextWaiting.map((entry, i) => (
-                    <motion.div
-                      key={entry.id}
-                      initial={{ opacity: 0, x: 12 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -12 }}
-                      transition={{ delay: i * 0.04 }}
-                      className="flex flex-1 items-center gap-3 rounded-lg px-4"
-                      style={{ backgroundColor: theme.rowBg, border: `1px solid ${theme.rowBorder}` }}
+              <div className="flex flex-col items-center gap-1">
+                <p dir="rtl" className="font-medium" style={{ fontSize: "clamp(0.7rem, 1.1vw, 1rem)", color: theme.servingLabel }}>
+                  يتم الخدمة الآن
+                </p>
+                <p className="font-black uppercase tracking-[0.5em]" style={{ fontSize: "clamp(0.55rem, 0.9vw, 0.8rem)", color: theme.servingLabel }}>
+                  Now Serving
+                </p>
+              </div>
+              <div ref={servingWrapRef} className="w-full px-6 flex justify-center overflow-hidden mt-4">
+                <div style={{ transform: `scale(${servingScale})`, transformOrigin: "center" }}>
+                  <AnimatePresence mode="wait">
+                    <motion.p
+                      key={currentServingNumber}
+                      ref={servingTextRef}
+                      variants={flipNumber}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      dir="ltr"
+                      className="font-black tabular-nums"
+                      style={{ fontSize: "clamp(6rem, 16vw, 16rem)", lineHeight: 0.9, whiteSpace: "nowrap", color: theme.servingNumber }}
                     >
-                      <p dir="ltr" className="font-black tabular-nums shrink-0" style={{ fontSize: "clamp(1.1rem, 2.2vw, 2rem)", width: "clamp(2rem, 3vw, 3rem)", color: theme.rowNum }}>
-                        {entry.queueNumber}
-                      </p>
-                      <p className="font-mono font-semibold truncate" style={{ fontSize: "clamp(0.65rem, 1.1vw, 1rem)", color: theme.rowBill }}>
-                        Bill {entry.billNumber}
-                      </p>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-                {nextWaiting.length === 0 && (
-                  <p className="text-center py-6" style={{ fontSize: "clamp(0.7rem, 1vw, 0.9rem)", color: theme.emptyText }}>
-                    Queue is empty
+                      {currentServingNumber || "—"}
+                    </motion.p>
+                  </AnimatePresence>
+                </div>
+              </div>
+              <div className="flex flex-col items-center">
+                {currentEntry ? (
+                  <motion.p
+                    key={currentEntry.id}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="mt-5 font-mono font-semibold"
+                    style={{ fontSize: "clamp(0.9rem, 1.8vw, 1.6rem)", color: theme.servingBill }}
+                  >
+                    Bill {currentEntry.billNumber}
+                  </motion.p>
+                ) : (
+                  <p className="mt-5" style={{ fontSize: "clamp(0.8rem, 1.3vw, 1.1rem)", color: theme.servingEmpty }}>
+                    Waiting for next customer
                   </p>
                 )}
               </div>
+
+              {callingOverlay}
             </div>
 
-            <div className="flex flex-1 flex-col overflow-hidden px-4 py-3" style={{ backgroundColor: theme.recentBg }}>
-              <p className="shrink-0 font-black uppercase tracking-[0.4em] mb-2" style={{ fontSize: "clamp(0.5rem, 0.8vw, 0.7rem)", color: theme.sectionLabel }}>
-                Recently Served
-              </p>
-              <div className="flex-1 overflow-hidden flex flex-col gap-1.5">
-                <AnimatePresence>
-                  {recentCompleted.map((entry, i) => (
-                    <motion.div
-                      key={entry.id}
-                      initial={{ opacity: 0, x: 12 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -12 }}
-                      transition={{ delay: i * 0.04 }}
-                      className="flex flex-1 items-center gap-3 rounded-lg px-4"
-                      style={{ backgroundColor: theme.rowBg, border: `1px solid ${theme.rowBorder}` }}
-                    >
-                      <p dir="ltr" className="font-black tabular-nums shrink-0" style={{ fontSize: "clamp(1.1rem, 2.2vw, 2rem)", width: "clamp(2rem, 3vw, 3rem)", color: theme.rowNumDone }}>
-                        {entry.queueNumber}
-                      </p>
-                      <p className="font-mono font-medium truncate" style={{ fontSize: "clamp(0.65rem, 1.1vw, 1rem)", color: theme.rowBillDone }}>
-                        {entry.billNumber}
-                      </p>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-                {recentCompleted.length === 0 && (
-                  <p className="text-center py-6" style={{ fontSize: "clamp(0.7rem, 1vw, 0.9rem)", color: theme.emptyText }}>
-                    No recent entries
-                  </p>
-                )}
+            {/* NEXT IN LINE + RECENTLY SERVED */}
+            <div className="flex overflow-hidden" style={{ flex: 2 }}>
+              <div
+                className="flex flex-1 flex-col overflow-hidden px-4 py-3"
+                style={{ backgroundColor: theme.nextBg, borderRight: `1px solid ${theme.sectionBorder}` }}
+              >
+                <p className="shrink-0 font-black uppercase tracking-[0.4em] mb-2" style={{ fontSize: "clamp(0.5rem, 0.8vw, 0.7rem)", color: theme.sectionLabel }}>
+                  Next in Line
+                </p>
+                <div className="flex-1 overflow-hidden flex flex-col gap-1.5">
+                  <AnimatePresence>
+                    {nextWaiting.map((entry, i) => (
+                      <motion.div
+                        key={entry.id}
+                        initial={{ opacity: 0, x: 12 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: -12 }}
+                        transition={{ delay: i * 0.04 }}
+                        className="flex flex-1 items-center gap-3 rounded-lg px-4"
+                        style={{ backgroundColor: theme.rowBg, border: `1px solid ${theme.rowBorder}` }}
+                      >
+                        <p dir="ltr" className="font-black tabular-nums shrink-0" style={{ fontSize: "clamp(1.1rem, 2.2vw, 2rem)", width: "clamp(2rem, 3vw, 3rem)", color: theme.rowNum }}>
+                          {entry.queueNumber}
+                        </p>
+                        <p className="font-mono font-semibold truncate" style={{ fontSize: "clamp(0.65rem, 1.1vw, 1rem)", color: theme.rowBill }}>
+                          Bill {entry.billNumber}
+                        </p>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                  {nextWaiting.length === 0 && (
+                    <p className="text-center py-6" style={{ fontSize: "clamp(0.7rem, 1vw, 0.9rem)", color: theme.emptyText }}>
+                      Queue is empty
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-1 flex-col overflow-hidden px-4 py-3" style={{ backgroundColor: theme.recentBg }}>
+                <p className="shrink-0 font-black uppercase tracking-[0.4em] mb-2" style={{ fontSize: "clamp(0.5rem, 0.8vw, 0.7rem)", color: theme.sectionLabel }}>
+                  Recently Served
+                </p>
+                <div className="flex-1 overflow-hidden flex flex-col gap-1.5">
+                  <AnimatePresence>
+                    {recentCompleted.map((entry, i) => (
+                      <motion.div
+                        key={entry.id}
+                        initial={{ opacity: 0, x: 12 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: -12 }}
+                        transition={{ delay: i * 0.04 }}
+                        className="flex flex-1 items-center gap-3 rounded-lg px-4"
+                        style={{ backgroundColor: theme.rowBg, border: `1px solid ${theme.rowBorder}` }}
+                      >
+                        <p dir="ltr" className="font-black tabular-nums shrink-0" style={{ fontSize: "clamp(1.1rem, 2.2vw, 2rem)", width: "clamp(2rem, 3vw, 3rem)", color: theme.rowNumDone }}>
+                          {entry.queueNumber}
+                        </p>
+                        <p className="font-mono font-medium truncate" style={{ fontSize: "clamp(0.65rem, 1.1vw, 1rem)", color: theme.rowBillDone }}>
+                          {entry.billNumber}
+                        </p>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                  {recentCompleted.length === 0 && (
+                    <p className="text-center py-6" style={{ fontSize: "clamp(0.7rem, 1vw, 0.9rem)", color: theme.emptyText }}>
+                      No recent entries
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* RIGHT — 60% AD PANEL */}
-        <div className="overflow-hidden" style={{ flex: 1 }}>
-          <AdPanel ads={ads} />
+          {/* RIGHT — 60% AD PANEL */}
+          <div className="overflow-hidden" style={{ flex: 1 }}>
+            <AdPanel ads={ads} />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* FOOTER TICKER */}
       <AdTicker

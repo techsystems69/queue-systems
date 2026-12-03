@@ -8,7 +8,8 @@ import { SchoolAdRail, type SchoolAd } from '@/components/school/SchoolAdRail'
 import { DisplayClock } from '@/components/display/DisplayClock'
 import { useSchoolBoard } from '@/lib/hooks/useSchoolBoard'
 import { SchoolAnnouncer } from '@/lib/school/announce'
-import type { SchoolBoardPacket } from '@/lib/db/school-types'
+import type { SchoolBoardCounter, SchoolBoardPacket } from '@/lib/db/school-types'
+import type { DisplayColumn } from '@/lib/displayColumns'
 import type { Locale } from '@/lib/region'
 import { coerceLocales, defaultLocale, dirFor, pickLocale, regionLocales } from '@/lib/region'
 
@@ -141,9 +142,21 @@ export function SchoolBoard({ screenToken, initial }: {
   const ticker = [packet.tickerText, ...tickerLines].filter(Boolean).join('   •   ')
   const counters = (packet.counters ?? []).filter((c) => c.is_open)
   const hasAds = ads.length > 0
+  // The distributor's layout for this school, or the standard three columns.
+  const custom = packet.columns?.length ? packet.columns : null
+  const columns: DisplayColumn[] = custom ?? [
+    { id: 'token', type: 'token', label: bc.tokenNo },
+    { id: 'counter', type: 'counter', label: bc.counter },
+    { id: 'status', type: 'status', label: bc.status },
+  ]
+  const template = columns
+    .map((c) => (c.type === 'serial' ? 'minmax(0,0.4fr)' : 'minmax(0,1fr)'))
+    .join(' ')
+  const dense = columns.length > 3
   // With no ad rail eating the width, a long row of windows reads better as a
-  // two-up grid than a tall stack of short bars.
-  const twoCol = !hasAds && counters.length > 6
+  // two-up grid than a tall stack of short bars. Only the standard layout: a
+  // custom one has to stay under its own headings.
+  const twoCol = !custom && !hasAds && counters.length > 6
 
   if (packet.status === 'expired') {
     return (
@@ -210,10 +223,13 @@ export function SchoolBoard({ screenToken, initial }: {
       {/* Board + ads */}
       <div className="flex min-h-0 flex-1">
         <main className={hasAds ? 'flex min-w-0 flex-[62] flex-col' : 'flex min-w-0 flex-1 flex-col'}>
-          <div className="grid shrink-0 grid-cols-[1fr_1fr_1fr] gap-4 border-b border-slate-200 bg-white px-6 py-2 text-slate-500">
-            <HeaderCell label={bc.tokenNo} dir={dirFor(boardLocale)} />
-            <HeaderCell label={bc.counter} dir={dirFor(boardLocale)} />
-            <HeaderCell label={bc.status} dir={dirFor(boardLocale)} />
+          <div
+            className="grid shrink-0 gap-4 border-b border-slate-200 bg-white px-9 py-2 text-slate-500"
+            style={{ gridTemplateColumns: template }}
+          >
+            {columns.map((c) => (
+              <HeaderCell key={c.id} label={c.label} dir={dirFor(boardLocale)} />
+            ))}
           </div>
 
           <div
@@ -228,7 +244,7 @@ export function SchoolBoard({ screenToken, initial }: {
                 <p style={{ fontSize: 'clamp(1rem, 2vw, 2rem)' }}>{bc.noCounters}</p>
               </div>
             ) : (
-              counters.map((counter) => {
+              counters.map((counter, index) => {
                 const isFlashing = flash?.tokenCode && flash.tokenCode === counter.token_code
                 const called = !!counter.token_code
                 return (
@@ -237,38 +253,27 @@ export function SchoolBoard({ screenToken, initial }: {
                     animate={isFlashing ? { scale: [1, 1.03, 1] } : { scale: 1 }}
                     transition={{ duration: 0.25 }}
                     className={
-                      'grid min-h-0 flex-1 grid-cols-[1fr_1fr_1fr] items-center gap-4 rounded-2xl border px-6 ' +
+                      'grid min-h-0 flex-1 items-center gap-4 rounded-2xl border px-6 ' +
                       (called
                         ? 'border-accent-600 bg-accent-600 text-white shadow-sm'
                         : 'border-slate-200 bg-white text-slate-900')
                     }
+                    style={{ gridTemplateColumns: template }}
                   >
-                    <p
-                      dir="ltr"
-                      className="truncate font-mono font-black tabular-nums"
-                      style={{ fontSize: 'clamp(2rem, 6.5vw, 6.5rem)' }}
-                    >
-                      {counter.token_code ?? '—'}
-                    </p>
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold" style={{ fontSize: 'clamp(1rem, 2.4vw, 2.6rem)' }}>
-                        {pickLocale(counter.name, boardLocale) || counter.name_en}
-                      </p>
-                      {(pickLocale(counter.department, boardLocale) || counter.department_en) && (
-                        <p
-                          className={called ? 'truncate text-white/80' : 'truncate text-slate-500'}
-                          style={{ fontSize: 'clamp(0.7rem, 1.1vw, 1.2rem)' }}
-                        >
-                          {pickLocale(counter.department, boardLocale) || counter.department_en}
-                        </p>
-                      )}
-                    </div>
-                    <p
-                      className="truncate font-semibold"
-                      style={{ fontSize: 'clamp(0.9rem, 2vw, 2.2rem)' }}
-                    >
-                      {called ? bc.pleaseProceed : bc.available}
-                    </p>
+                    {columns.map((column) => (
+                      <BoardCell
+                        key={column.id}
+                        type={column.type}
+                        counter={counter}
+                        index={index}
+                        locale={boardLocale}
+                        copy={bc}
+                        dense={dense}
+                        // The standard layout folds the department in under the
+                        // counter name; a custom one shows only what it lists.
+                        withDepartment={!custom}
+                      />
+                    ))}
                   </motion.div>
                 )
               })
@@ -383,6 +388,57 @@ export function SchoolBoard({ screenToken, initial }: {
         </button>
       )}
     </div>
+  )
+}
+
+function BoardCell({ type, counter, index, locale, copy, dense, withDepartment }: {
+  type: DisplayColumn['type']
+  counter: SchoolBoardCounter
+  index: number
+  locale: Locale
+  copy: BoardCopy[Locale]
+  dense: boolean
+  withDepartment: boolean
+}) {
+  const called = !!counter.token_code
+  const department = pickLocale(counter.department, locale) || counter.department_en
+  const muted = called ? 'truncate text-white/80' : 'truncate text-slate-500'
+
+  if (type === 'token') {
+    return (
+      <p
+        dir="ltr"
+        className="truncate font-mono font-black tabular-nums"
+        style={{ fontSize: dense ? 'clamp(1.6rem, 4.2vw, 4.8rem)' : 'clamp(2rem, 6.5vw, 6.5rem)' }}
+      >
+        {counter.token_code ?? '—'}
+      </p>
+    )
+  }
+
+  if (type === 'counter') {
+    return (
+      <div className="min-w-0">
+        <p className="truncate font-semibold" style={{ fontSize: 'clamp(1rem, 2.4vw, 2.6rem)' }}>
+          {pickLocale(counter.name, locale) || counter.name_en}
+        </p>
+        {withDepartment && department && (
+          <p className={muted} style={{ fontSize: 'clamp(0.7rem, 1.1vw, 1.2rem)' }}>{department}</p>
+        )}
+      </div>
+    )
+  }
+
+  const text =
+    type === 'serial' ? String(index + 1)
+    : type === 'department' ? department || '—'
+    : type === 'status' ? (called ? copy.pleaseProceed : copy.available)
+    : '—'
+
+  return (
+    <p className="truncate font-semibold" style={{ fontSize: 'clamp(0.9rem, 2vw, 2.2rem)' }}>
+      {text}
+    </p>
   )
 }
 

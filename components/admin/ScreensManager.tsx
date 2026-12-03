@@ -13,17 +13,20 @@ import { Tv, Plus, Copy, RefreshCw, Trash2, ExternalLink, Megaphone, Globe } fro
 import { toast } from 'sonner'
 import type { ScreenDTO, AnnouncementLang, AdDTO } from '@/lib/db/types'
 import { defaultLocale, regionLocales } from '@/lib/region'
+import { LimitNote } from '@/components/shared/LimitNote'
 
 interface Props {
   branchId: string
   initialScreens: ScreenDTO[]
   availableAds?: AdDTO[]
   screenAdsMap?: Record<string, string[]>
+  /** Set by the distributor; counted over active screens. */
+  limit: number
 }
 
 const INIT_CREATE: ScreenActionResult = {}
 
-export function ScreensManager({ branchId, initialScreens, availableAds = [], screenAdsMap = {} }: Props) {
+export function ScreensManager({ branchId, initialScreens, availableAds = [], screenAdsMap = {}, limit }: Props) {
   const [screens, setScreens] = useState(initialScreens)
   const [open, setOpen] = useState(false)
   const [createState, createAction, createPending] = useActionState(createScreenAction, INIT_CREATE)
@@ -37,6 +40,8 @@ export function ScreensManager({ branchId, initialScreens, availableAds = [], sc
     setScreens(prev => [...prev, createState.screen!])
     setOpen(false)
   }
+
+  const used = screens.filter(s => s.isActive).length
 
   function copyUrl(token: string) {
     const url = `${window.location.origin}/display/${token}`
@@ -102,10 +107,10 @@ export function ScreensManager({ branchId, initialScreens, availableAds = [], sc
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">{screens.length} screen{screens.length !== 1 ? 's' : ''}</p>
+        <LimitNote used={used} limit={limit} noun="screens" />
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button size="sm" className="gap-1.5">
+            <Button size="sm" className="gap-1.5" disabled={used >= limit}>
               <Plus className="size-3.5" />
               Add Screen
             </Button>

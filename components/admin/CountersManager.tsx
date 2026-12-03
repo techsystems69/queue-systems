@@ -18,16 +18,19 @@ import type { CounterDTO } from '@/lib/db/types'
 import { useCounterPresence } from '@/lib/hooks/useCounterPresence'
 import { formatRelativeTime } from '@/lib/queueUtils'
 import { COUNTER_META } from '@/lib/counterMeta'
+import { LimitNote } from '@/components/shared/LimitNote'
 
 interface Props {
   branchId: string
   initialCounters: CounterDTO[]
   presenceEnabled?: boolean
+  /** Set by the distributor; counted over active counters. */
+  limit: number
 }
 
 const INIT_CREATE: CounterActionResult = {}
 
-export function CountersManager({ branchId, initialCounters, presenceEnabled = false }: Props) {
+export function CountersManager({ branchId, initialCounters, presenceEnabled = false, limit }: Props) {
   const [counters, setCounters] = useState(initialCounters)
   const presence = useCounterPresence(branchId, presenceEnabled)
   const [open, setOpen] = useState(false)
@@ -39,6 +42,8 @@ export function CountersManager({ branchId, initialCounters, presenceEnabled = f
     setCounters(prev => [...prev, createState.counter!])
     setOpen(false)
   }
+
+  const used = counters.filter(c => c.isActive).length
 
   function copyUrl(token: string) {
     const url = `${window.location.origin}/counter/${token}`
@@ -71,12 +76,10 @@ export function CountersManager({ branchId, initialCounters, presenceEnabled = f
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">
-          {counters.length} counter{counters.length !== 1 ? 's' : ''}
-        </p>
+        <LimitNote used={used} limit={limit} noun="counters" />
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button size="sm" className="gap-1.5">
+            <Button size="sm" className="gap-1.5" disabled={used >= limit}>
               <Plus className="size-3.5" />
               Add Counter
             </Button>
